@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 UA = "Mozilla/5.0 (compatible; scalable-day-trader/%s)" % VERSION
 YAHOO_HOSTS = ("https://query2.finance.yahoo.com", "https://query1.finance.yahoo.com")
 PAUSE = 0.3
@@ -118,6 +118,20 @@ def parse_now(text=None):
     else:
         raise BoersenFehler("--now versteht \"JJJJ-MM-TT HH:MM\" (Berlin) oder mit Z (UTC), nicht %r" % text)
     return v if is_utc else berlin_to_utc(v)
+
+
+TEST_ENV = "SCALABLE_TRADER_TEST"
+
+
+def tor_uhr(text=None):
+    """Uhr fuer das Order-Tor (scalable-risiko schreibt, scalable-order prueft).
+    Dort gilt immer die echte Uhr: eine gepinnte Zeit wuerde Frische, Handelszeiten
+    und Einstiegsfenster aushebeln. Nur die Tests duerfen pinnen (Umgebungsvariable
+    SCALABLE_TRADER_TEST=1)."""
+    if text and os.environ.get(TEST_ENV) != "1":
+        raise BoersenFehler("--now ist im Order-Tor gesperrt: PASS, Ja und Ausfuehrung laufen nur mit der echten Uhr "
+                            "(check.py --no-write --now geht zum Ausprobieren)")
+    return parse_now(text)
 
 
 def parse_hhmm(text, what="Uhrzeit"):
@@ -437,6 +451,9 @@ DEFAULT_CONFIG = {
     "derivate_partner": ["HSBC"],
     "ko_abstand_faktor": 2.0,
     "max_hebel": 20,
+    "kurs_pflicht_live": True,
+    "max_limit_ueber_brief_pct": 2,
+    "market_kauf_erlaubt": False,
 }
 
 
@@ -449,6 +466,11 @@ def load_config(path="trader/config.json"):
         else:
             cfg[k] = v
     return cfg
+
+
+def modus(cfg):
+    """"live" nur bei genau diesem Wert, alles andere ist Papier."""
+    return "live" if (cfg or {}).get("modus") == "live" else "papier"
 
 
 def venue_for(symbol, cfg):
@@ -497,7 +519,18 @@ def to_eur(price, symbol, cfg):
 
 # ------------------------------------------------------------------ Kursdaten
 
+SYMBOL_RX = re.compile(r"^[A-Za-z0-9^][A-Za-z0-9.\-=^]{0,19}$")
+
+
+def symbol_ok(sym):
+    """Symbole kommen aus Dateien und Tool-Ausgaben und landen in URLs und Dateinamen."""
+    if not SYMBOL_RX.match(str(sym or "")):
+        raise BoersenFehler("Symbol %r enthaelt unerlaubte Zeichen" % (sym,))
+    return str(sym)
+
+
 def chart_url(sym, rng="5d", interval="5m", host=YAHOO_HOSTS[0]):
+    symbol_ok(sym)
     return "%s/v8/finance/chart/%s?range=%s&interval=%s&includePrePost=false" % (host, sym, rng, interval)
 
 
@@ -577,6 +610,7 @@ def parse_bars(doc, symbol=None):
 
 
 def load_bars(symbol, offline=None, rng="5d", interval="5m", getter=None):
+    symbol_ok(symbol)
     if offline:
         path = offline
         if os.path.isdir(offline):
@@ -705,7 +739,8 @@ def ensure_trader_dir(base="trader"):
 
 # ------------------------------------------------------------------ Orders
 
-ORDER_KEYS = ("symbol", "side", "stueck", "ordertyp", "limit_eur", "stop_eur", "stop_preis_eur", "handelsplatz")
+ORDER_KEYS = ("symbol", "isin", "side", "stueck", "ordertyp", "limit_eur", "stop_eur", "stop_preis_eur", "handelsplatz",
+              "gueltig", "instrument", "typ", "knockout")
 
 
 def fingerprint(order):
@@ -713,6 +748,7 @@ def fingerprint(order):
     eines davon, braucht die Order eine neue Risikopruefung und ein neues Ja."""
     import hashlib
     core = {k: order.get(k) for k in ORDER_KEYS}
+    core["gueltig"] = core["gueltig"] or "heute"
     return hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 

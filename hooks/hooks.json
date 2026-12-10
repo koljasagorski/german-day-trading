@@ -1,0 +1,16 @@
+{
+  "description": "Order-Tor: blockiert submit_buy_order und submit_sell_order des Scalable-Connectors, solange kein Ticket im Modus live FREIGEGEBEN ist.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*__submit_(buy|sell)_order",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scalable-order/order_tor.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

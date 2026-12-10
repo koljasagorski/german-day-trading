@@ -26,8 +26,17 @@ keinen Trade zum Gewinner. Keine Anlageberatung.
 python3 "${CLAUDE_SKILL_DIR}/check.py"                            # trader/orders.json, schreibt trader/state/risk.json
 python3 "${CLAUDE_SKILL_DIR}/check.py" --json
 python3 "${CLAUDE_SKILL_DIR}/check.py" --no-write
-python3 "${CLAUDE_SKILL_DIR}/check.py" --now "2026-12-07 09:40"   # Uhr pinnen (Berlin)
+python3 "${CLAUDE_SKILL_DIR}/check.py" --no-write --now "2026-12-07 09:40"   # nur ausprobieren
 ```
+
+Ein PASS wird nur mit der echten Uhr gespeichert; `--now` geht allein mit `--no-write`.
+Zusaetzlich BLOCK: Market-Kauf (`market_kauf_erlaubt` ist aus), im Modus live kein
+frischer Geld/Brief-Kurs von Scalable in `trader/prices.json` (`kurs_pflicht_live`),
+Limit mehr als `max_limit_ueber_brief_pct` (2 %) ueber dem Brief, Stop-Verkauf ohne
+Stop-Preis. Die Tageslimits zaehlen jede Order einmal, auch spaet gebuchte und mit
+`ticket.py fill` nachgetragene Kaeufe. Cash und Bestand kommen aus
+`trader/portfolio.json`, nicht aus dem echten Depot: vor einer Live-Order mit
+`get_portfolio_overview` abgleichen.
 
 Exit-Code 0, wenn alle PASS sind, sonst 1.
 
