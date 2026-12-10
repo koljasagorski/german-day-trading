@@ -96,6 +96,13 @@ bis zu drei Orders, jede mit eigenem Ja:
    inkl. beider Gebuehren; `--stop PREIS` fuer einen eigenen Wert, nur nach oben),
    scalable-risiko, Ja, neue Stop-Order. Ein Trailing-Stop fehlt bei Scalable.
 
+**Turbos** (aus scalable-turbo): Das Ticket nennt Typ, Basiswert, Knock-out und
+Emittent; Kurse unter 1 EUR mit drei Nachkommastellen. Vor `preview_buy_order` das
+Basisinformationsblatt gegen das Ticket pruefen (Typ, Schwelle, Bezugsverhaeltnis,
+Emittent). Scalable prueft die Derivate-Freischaltung selbst; lehnt die Vorschau ab,
+stoppen. Stop-Loss und Glattstellen laufen auf die ISIN des Turbos, die Alarme auf
+den Basiswert.
+
 **Gueltigkeit**: Limit- und Stop-Limit-Orders gelten bei Scalable bis zu 360 Tage.
 Bietet die Vorschau eine Tagesgueltigkeit an, diese waehlen. Sonst eine nicht
 ausgefuehrte Kauf-Order spaetestens zum Ende des Einstiegsfensters (Alarm

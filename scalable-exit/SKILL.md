@@ -31,7 +31,8 @@ python3 "${CLAUDE_SKILL_DIR}/exit.py" show
 | Option | Bedeutung |
 | --- | --- |
 | `--stop or-mitte` | Mitte der Opening Range (Standard) |
-| `--stop or-tief` | Tief der Opening Range |
+| `--stop or-tief` | Tief der Opening Range (long) |
+| `--stop or-hoch` | Hoch der Opening Range (short) |
 | `--stop pct:0.8` | 0,8 % unter dem Einstieg |
 | `--stop 242.50` | fester Preis |
 | `--ziel 2R` | Einstieg + 2 x Risiko je Stueck (Standard) |
@@ -40,6 +41,10 @@ python3 "${CLAUDE_SKILL_DIR}/exit.py" show
 Warum 2R als Standard: Bei Scalable kostet jede Ausfuehrung an Xetra und gettex
 1,99 EUR, an der EIX 0,99 EUR (PRIME+ ab 250 EUR: 0). Dazu kommt der Limit-Puffer
 beim Kauf. Ein 1R-Ziel landet netto unter 1:1, und scalable-risiko misst netto.
+
+Short-Plaene (aus `scalable-entry --richtung short` oder `--richtung short`) haben den
+Stop ueber und das Ziel unter dem Einstieg. Leerverkauf gibt es bei Scalable nicht;
+umgesetzt wird ein Short-Plan nur mit einem Put-Turbo (scalable-turbo).
 
 Glattstellen: `glatt_bis` aus `trader/config.json`. Deutsche Titel 17:20 Uhr
 Berlin (vor der Xetra-Schlussauktion um 17:30), US-Titel 15:50 New York (meist

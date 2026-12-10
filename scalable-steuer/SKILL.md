@@ -38,6 +38,11 @@ python3 "${CLAUDE_SKILL_DIR}/steuer.py" trade --ergebnis -80     # und was macht
   Gewinnen aus Aktienverkaeufen. Verluste aus ETFs, Anleihen oder Derivaten
   (allgemeiner Topf) verrechnen sich mit allen Kapitalertraegen.
 - **Aktien-ETFs**: 30 % Teilfreistellung.
+- **Turbos und andere Derivate** (`art: derivat`): allgemeiner Verlusttopf. Die
+  Grenze von 20.000 EUR fuer Verluste aus Termingeschaeften (Paragraf 20 Abs. 6
+  EStG alt) hat das Jahressteuergesetz 2024 rueckwirkend fuer alle offenen Faelle
+  gestrichen. Derivate-Verluste verrechnen sich darum voll mit allen
+  Kapitalertraegen, auch mit Aktiengewinnen. Aktienverluste bleiben im Aktientopf.
 - **Sparerpauschbetrag**: 1.000 EUR pro Person (2.000 EUR bei Zusammenveranlagung),
   wirksam per Freistellungsauftrag bei Scalable (`freistellungsauftrag_eur`).
 - **Scalable fuehrt die Steuer selbst ab**: Der Broker ist ein deutsches Institut
@@ -51,7 +56,7 @@ python3 "${CLAUDE_SKILL_DIR}/steuer.py" trade --ergebnis -80     # und was macht
 `trader/journal.json` (von scalable-order bei jedem Verkauf geschrieben):
 `{"trades": [{"datum": "2026-12-07", "symbol": "SAP.DE", "art": "aktie", "stueck": 36,
 "kauf_eur": 100.85, "verkauf_eur": 102.9, "gebuehren_eur": 3.98, "ergebnis_eur": 69.82}]}`.
-`art` ist `aktie`, `etf` (Aktien-ETF) oder `sonstige`. Gebuehren sind im Ergebnis
+`art` ist `aktie`, `etf` (Aktien-ETF), `derivat` (Turbos) oder `sonstige`. Gebuehren sind im Ergebnis
 schon abgezogen (sie mindern den Veraeusserungsgewinn).
 
 Aus `trader/config.json`: `kirchensteuer`, `sparerpauschbetrag_eur`,

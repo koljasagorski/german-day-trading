@@ -53,7 +53,19 @@ def build_pool(sessions):
 
 
 def walk(path_bars, stop, target):
-    """path_bars: [(o,h,l,c)] in Preisen. -> ("stop"|"ziel"|"offen", exit_price)"""
+    """path_bars: [(o,h,l,c)] in Preisen. -> ("stop"|"ziel"|"offen", exit_price).
+    Short (Stop ueber dem Ziel): spiegelbildlich, Stop zaehlt bei Beruehrung beider zuerst."""
+    if stop > target:
+        for o, h, l, c in path_bars:
+            if o >= stop:
+                return "stop", o
+            if o <= target:
+                return "ziel", o
+            if h >= stop:
+                return "stop", stop
+            if l <= target:
+                return "ziel", target
+        return "offen", path_bars[-1][3] if path_bars else None
     for o, h, l, c in path_bars:
         if o <= stop:
             return "stop", o
@@ -70,7 +82,7 @@ def simulate(pool, start_price, first_slot, last_slot, stop, target, entry, repl
     rng = random.Random(seed)
     counts = {"ziel": 0, "stop": 0, "offen": 0}
     rs = []
-    risk = entry - stop
+    risk = entry - stop  # short: negativ, damit (px - entry) / risk das Vorzeichen richtig dreht
     cache = {}
     for _ in range(replays):
         price = start_price
@@ -102,26 +114,30 @@ def simulate(pool, start_price, first_slot, last_slot, stop, target, entry, repl
 
 def rule_stop(plan, oh, ol, entry):
     sr = str(plan.get("stop_regel", "")).lower()
+    short = plan.get("richtung") == "short"
     if sr in ("or-mitte", "or-mid"):
         return (oh + ol) / 2.0
     if sr in ("or-tief", "or-low"):
         return ol
-    return entry * (1 - plan["risiko_je_stueck"] / plan["einstieg"])
+    if sr in ("or-hoch", "or-high"):
+        return oh
+    return entry * (1 + (1 if short else -1) * plan["risiko_je_stueck"] / plan["einstieg"])
 
 
 def history(sessions, plan, flat_hhmm, or_minutes=15):
     sym = plan["symbol"]
     out = {"sitzungen": len(sessions), "ausgeloest": 0, "ziel": 0, "stop": 0, "keins": 0, "r_summe": 0.0}
     mult = float(plan["chance_risiko"])
+    short = plan.get("richtung") == "short"
     for day, bars in sessions:
         s = bars[0][0]
         flat = B.zeit_utc(sym, day, flat_hhmm)
-        status, info = B.orb_trigger(bars, s, bars[-1][0] + STEP, or_minutes)
+        status, info = B.orb_trigger(bars, s, bars[-1][0] + STEP, or_minutes, side="sell" if short else "buy")
         if status != "ausgeloest":
             continue
         entry = info["price"]
         stop = rule_stop(plan, info["high"], info["low"], entry)
-        if stop >= entry:
+        if (stop <= entry) if short else (stop >= entry):
             continue
         target = entry + mult * (entry - stop)
         rest = [(b[1], b[2], b[3], b[4]) for b in bars if info["close_utc"] <= b[0] and b[0] + STEP <= flat]
@@ -141,7 +157,7 @@ def gebuehren_in_r(plan, cfg):
     sym = plan["symbol"]
     try:
         entry = B.to_eur(float(plan["einstieg"]), sym, cfg)
-        risk = entry - B.to_eur(float(plan["stop"]), sym, cfg)
+        risk = abs(entry - B.to_eur(float(plan["stop"]), sym, cfg))
         venue = B.venue_for(sym, cfg)
         max_loss = float(cfg["max_verlust_pro_trade_eur"])
         budget = float(cfg["budget_eur"])

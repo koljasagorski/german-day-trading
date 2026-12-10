@@ -23,6 +23,7 @@ deinem "ja" in scalable-order.
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check SAP.DE                 # einmal pruefen
 python3 "${CLAUDE_SKILL_DIR}/entry.py" watch SAP.DE --every 30      # alle 30 s bis ausgeloest/abgelaufen
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check AAPL --or-minuten 15
+python3 "${CLAUDE_SKILL_DIR}/entry.py" check SAP.DE --richtung short   # Schluss unter dem Range-Tief
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check SAP.DE --now "2026-12-07 09:40" --offline DATEI
 ```
 
@@ -40,6 +41,9 @@ Exit-Code: 0 ausgeloest, 2 warten, 1 abgelaufen oder Fehler.
    `einstieg_us.nicht_nach` (15:00 Uhr New York) aus `trader/config.json`. Spaeter
    ausgeloest heisst "abgelaufen".
 4. Nur abgeschlossene Kerzen zaehlen. Die laufende Kerze ist nie ein Signal.
+5. **Short** (`--richtung short`): spiegelbildlich, erste Kerze, die unter dem
+   Range-Tief schliesst. Umsetzbar bei Scalable nur ueber einen Put-Turbo
+   (scalable-turbo), denn Leerverkauf gibt es dort nicht.
 
 ## Was es schreibt
 
