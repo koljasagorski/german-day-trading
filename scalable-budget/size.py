@@ -50,6 +50,9 @@ def fresh_price(prices, symbol, now, cfg=None):
 
 def size(plan, cfg, portfolio=None, prices=None, now=None):
     sym = plan["symbol"]
+    if plan.get("richtung") == "short":
+        raise B.BoersenFehler("Short-Plan: Leerverkauf gibt es bei Scalable nicht. Umsetzen nur ueber einen "
+                              "Put-Turbo mit scalable-turbo (turbo.py order)")
     venue = B.venue_for(sym, cfg)
     entry = float(plan["einstieg"])
     warn = []

@@ -75,8 +75,18 @@ Raus muss immer gehen. Ein Verkauf wird nur blockiert, wenn er mehr Stueck
 verkauft als im Bestand (Leerverkauf) oder fehlerhaft ist. Tageslimits,
 Einstiegsfenster und Gebuehren werden beim Verkauf hoechstens Hinweise.
 
+## Turbos (Knock-outs)
+
+Tickets aus scalable-turbo (`"instrument": "turbo"`) pruefen Uhr, Fenster und
+Waehrung am **Basiswert**. Zusaetzlich BLOCK bei: `derivate_erlaubt` nicht true; Call
+fuer short oder Put fuer long; Knock-out nicht hinter dem Stop oder naeher als
+`ko_abstand_faktor` (2) x Stop-Abstand; Hebel ueber `max_hebel` (20); Produktkurs
+aelter als `kurs_max_alter_min`. Jedes Turbo-Ticket bekommt die Hinweise
+Knock-out/Totalverlust (Glattstellen ist Pflicht) und Emittentenrisiko. Eine ISIN
+ohne Turbo-Angaben wird blockiert.
+
 ## Was es nicht kennt
 
-Margin (Wertpapierkredit), Leerverkauf, Derivate und Krypto sind in diesem Paket
-nicht vorgesehen. Die Pattern-Day-Trader-Regel der USA gilt bei Scalable nicht.
+Margin (Wertpapierkredit), Leerverkauf, Optionsscheine, Faktor-Zertifikate und
+Krypto sind in diesem Paket nicht vorgesehen. Short geht nur ueber Put-Turbos. Die Pattern-Day-Trader-Regel der USA gilt bei Scalable nicht.
 Nach PASS kommt scalable-order: dort braucht jede Order noch dein ausdrueckliches "ja".

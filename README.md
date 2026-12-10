@@ -2,7 +2,7 @@
 
 # Scalable Day-Trader
 
-**11 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
+**12 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
 
 Charts scannen, News lesen, den Einstieg abpassen, den Ausstieg vorher festlegen,
 den Trade 10.000-mal simulieren, in Euro inklusive Gebühren und Abgeltungsteuer
@@ -47,7 +47,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | News | Yahoo + SEC 8-K | Yahoo (DE/EN) + Scalables `get_security_news`, Tags für **Ad-hoc**, Gewinnwarnung, Kapitalmaßnahme |
 | Regeln | PDT-Guard | entfällt, dafür Gebührenanteil-Grenze und Netto-Chance:Risiko |
 
-## Die elf Skills
+## Die zwölf Skills
 
 | Befehl | Rolle | Was er tut |
 | --- | --- | --- |
@@ -61,6 +61,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | `/scalable-order` | Order-Ausführung | Klartext-Ticket, wörtlich geprüftes **„ja“**, Ablauf über Scalables MCP |
 | `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Vorlage für Scalables Preisalarme |
 | `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
+| `/scalable-turbo` | Long/Short mit Hebel | Knock-out-Turbo zum Plan wählen (Call long, Put short), Abstand zur Schwelle, Hebel, Stückzahl inkl. Spread |
 | `/scalable-journal` | Journal | Trefferquote, Erwartung in Euro und R, Gebühren, Drawdown, Live-Check nach den Papierwochen |
 
 ## So läuft ein Handelstag
@@ -72,7 +73,9 @@ flowchart LR
     C --> D[exit]
     D --> E[zeitmaschine]
     E --> F[budget]
+    E -->|Turbo, long oder short| K[turbo]
     F --> G[risiko]
+    K --> G
     G -->|PASS| H[order]
     G -->|BLOCK| X[Stopp]
     H -->|dein ja| S[(Scalable MCP)]
@@ -190,6 +193,9 @@ Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
 - 25 % Abgeltungsteuer + 5,5 % Soli = **26,375 %**, mit Kirchensteuer rund 27,8 bis 28 %.
 - Haltedauer egal. Keine Wash-Sale-Regel.
 - **Aktienverluste** nur gegen Aktiengewinne (Aktienverlusttopf).
+- **Turbos** (Derivate) laufen über den allgemeinen Verlusttopf. Die frühere
+  20.000-Euro-Grenze für Verluste aus Termingeschäften hat das Jahressteuergesetz 2024
+  rückwirkend gestrichen.
 - **Sparerpauschbetrag** 1.000 EUR (2.000 EUR zusammen) per Freistellungsauftrag.
 - **Scalable führt die Steuer selbst ab**. Die Anlage KAP brauchst du nur in Sonderfällen.
 
@@ -204,8 +210,43 @@ Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
 3. **Scalables eigene Bestätigung** nach der Vorschau mit Kosten und
    Basisinformationsblatt, plus Claudes „Einmal erlauben“-Karte.
 
-Dazu: Papiermodus als Standard, kein Leerverkauf, keine Hebel, keine Derivate, kein
-Krypto. Raus geht immer: Ein Verkauf aus dem Bestand wird nie durch Tageslimits blockiert.
+Dazu: Papiermodus als Standard, kein Leerverkauf, kein Krypto. Derivate sind aus,
+bis du `"derivate_erlaubt": true` setzt, und dann nur Knock-out-Turbos mit Schwelle
+weit hinter dem Stop. Raus geht immer: Ein Verkauf aus dem Bestand wird nie durch
+Tageslimits blockiert.
+
+## Long und Short mit Turbos
+
+Leerverkauf gibt es bei Scalable nicht. Auf fallende Kurse setzt du mit einem
+**Put-Turbo**, den du kaufst; ein **Call-Turbo** ist long mit Hebel. Scalable bietet
+Knock-outs, Optionsscheine und Faktor-Zertifikate von Emittenten wie HSBC, UniCredit
+und Goldman Sachs, gehandelt über gettex, EIX und Xetra. Dieses Paket nutzt nur
+Knock-outs: Faktor-Zertifikate verlieren in Seitwärtsphasen, Optionsscheine durch
+Zeitwert und Volatilität.
+
+1. `scalable-entry check SAP.DE --richtung short` (Schluss unter dem Range-Tief), dann
+   `scalable-exit plan --write` wie gewohnt. Long bleibt der Standard.
+2. Claude holt Kandidaten über Scalables `search_derivatives` und `get_security_quote`.
+3. `scalable-turbo` wählt: Call für long, Put für short, Knock-out mindestens
+   2x so weit weg wie der Stop, Hebel höchstens 20, frischer Kurs, kleinster Spread.
+   Dann rechnet es Kurs am Stop und am Ziel über das Bezugsverhältnis und die Stückzahl
+   aus dem Max-Verlust inklusive Spread und Gebühren.
+4. Weiter mit `scalable-risiko` (prüft die Schwelle noch einmal), `scalable-order`
+   und `scalable-alarme` (Alarme auf den Basiswert).
+
+Die Risiken, die keine Zahl abdeckt: Eine Kurslücke über Nacht kann den Turbo
+ausknocken, darum ist **Glattstellen am selben Tag Pflicht**. Fällt der Emittent aus,
+ist der Turbo wertlos. Der Emittent stellt Geld und Brief, in schnellen Märkten weit.
+Ob Derivate-Orders über Scalables MCP laufen, sagt die Hilfeseite nicht. Das zeigt
+erst die erste Vorschau, und eine Vorschau platziert nichts.
+
+| Schlüssel | Standard | Bedeutung |
+| --- | --- | --- |
+| `derivate_erlaubt` | false | ohne true kein Turbo-Ticket und kein PASS |
+| `handelsplatz_derivate` | gettex | wo Turbos gehandelt werden |
+| `derivate_partner` | ["HSBC"] | PRIME-Partner: 0,99 EUR, im PRIME+ ab 250 EUR 0 |
+| `ko_abstand_faktor` | 2.0 | Knock-out mindestens so viel mal weiter weg als der Stop |
+| `max_hebel` | 20 | höchster Hebel |
 
 ## Die Werkzeuge
 
@@ -217,6 +258,7 @@ python3 scalable-scanner/scan.py daily                     # Tages-Setups -> tra
 python3 scalable-scanner/scan.py orb                       # Opening-Range-Breakouts bis jetzt
 python3 scalable-news/news.py --tickers SAP.DE,RHM.DE      # Schlagzeilen mit Tags
 python3 scalable-entry/entry.py check SAP.DE               # warten / ausgelöst / abgelaufen
+python3 scalable-entry/entry.py check SAP.DE --richtung short  # Schluss unter dem Range-Tief
 python3 scalable-exit/exit.py plan --write                 # -> trader/plan.json
 python3 scalable-zeitmaschine/zeitmaschine.py run          # 10.000 Simulationen + Historie
 python3 scalable-budget/size.py --write                    # -> trader/orders.json
@@ -224,6 +266,8 @@ python3 scalable-risiko/check.py                           # PASS / BLOCK
 python3 scalable-order/ticket.py show                      # Tickets, BEREIT oder nicht
 python3 scalable-alarme/alarme.py add --from-plan          # Stop, Ziel, +1R, Fensterende, Glattstellen
 python3 scalable-steuer/steuer.py                          # Jahr nach Abgeltungsteuer
+python3 scalable-turbo/turbo.py kandidaten --datei K.json  # Turbo zum Plan -> trader/produkt.json
+python3 scalable-turbo/turbo.py order --write              # Turbo-Ticket -> trader/orders.json
 python3 scalable-journal/journal.py --modus papier         # Bilanz + Live-Check
 ```
 
@@ -267,6 +311,7 @@ scalable-risiko/       SKILL.md, check.py
 scalable-order/        SKILL.md, ticket.py
 scalable-alarme/       SKILL.md, alarme.py
 scalable-steuer/       SKILL.md, steuer.py
+scalable-turbo/        SKILL.md, turbo.py
 scalable-journal/      SKILL.md, journal.py
 tests/                 unittest, synthetische Daten
 ```

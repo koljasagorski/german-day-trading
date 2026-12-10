@@ -40,7 +40,10 @@ python3 "${CLAUDE_SKILL_DIR}/alarme.py" scalable                                
 | verfall | Ende des Einstiegsfensters (`nicht_nach`) erreicht |
 | glatt | Glattstellzeit des Titels erreicht (US-Titel in New Yorker Zeit) |
 
-`add --from-plan` legt stop, ziel, einstand, verfall und glatt an.
+`add --from-plan` legt stop, ziel, einstand, verfall und glatt an. Fuer ein
+Turbo-Ticket (scalable-turbo) liegen Stop, Ziel und +1R als `ueber`/`unter` auf dem
+**Basiswert** (long: Stop unter, Ziel ueber; short: umgekehrt), denn den
+Basiswert liefert jede Kursquelle. Der Alarmtext nennt die ISIN des Turbos.
 
 Kursalarme klingeln einmal; Zeitalarme einmal pro Handelstag.
 

@@ -9,13 +9,13 @@ from _load import ROOT
 
 SKILLS = ["scalable-scanner", "scalable-news", "scalable-entry", "scalable-exit", "scalable-zeitmaschine",
           "scalable-budget", "scalable-risiko", "scalable-order", "scalable-alarme", "scalable-steuer",
-          "scalable-journal"]
+          "scalable-journal", "scalable-turbo"]
 SCRIPTS = {"scalable-scanner": "scan.py", "scalable-news": "news.py", "scalable-entry": "entry.py",
            "scalable-exit": "exit.py", "scalable-zeitmaschine": "zeitmaschine.py", "scalable-budget": "size.py",
            "scalable-risiko": "check.py", "scalable-order": "ticket.py", "scalable-alarme": "alarme.py",
-           "scalable-steuer": "steuer.py", "scalable-journal": "journal.py"}
+           "scalable-steuer": "steuer.py", "scalable-journal": "journal.py", "scalable-turbo": "turbo.py"}
 ORDER_PATH = ["scalable-scanner", "scalable-entry", "scalable-exit", "scalable-zeitmaschine", "scalable-budget",
-              "scalable-risiko", "scalable-order", "scalable-alarme"]
+              "scalable-risiko", "scalable-order", "scalable-alarme", "scalable-turbo"]
 
 
 def read(path):

@@ -22,6 +22,14 @@ Einstieg (Kauf) wird blockiert, wenn:
 Warnungen: Gebuehrenanteil hoch, Volumen unter min_order_eur, US-Kurs aus
 Umrechnung, ausserhalb der Referenz-Session (breiter Spread).
 
+Knock-out-Turbos (instrument "turbo", aus scalable-turbo) zusaetzlich BLOCK, wenn:
+  - derivate_erlaubt nicht true ist
+  - Typ und Richtung nicht passen (Call = long, Put = short)
+  - die Knock-out-Schwelle nicht hinter dem Stop liegt oder naeher als
+    ko_abstand_faktor (2) x Stop-Abstand, Hebel ueber max_hebel (20)
+  - der Produktkurs aelter als kurs_max_alter_min ist
+Uhr, Fenster und Waehrung richten sich dann nach dem Basiswert.
+
 Ausstieg (Verkauf) wird nie durch Tageslimits blockiert. Blockiert wird nur
 ein Leerverkauf (mehr verkaufen als im Bestand) oder ein Formfehler.
 """
@@ -52,7 +60,11 @@ def day_stats(state, day):
 
 def spread_check(o, qty, limit, loss, cfg, prices, now, block, warn):
     """Spread aus einem frischen Geld/Brief-Kurs (Scalables get_security_quote) gegen den Verlust am Stop."""
-    q = B.frischer_kurs(prices, str(o.get("symbol", "")).upper(), now, float(cfg.get("kurs_max_alter_min", 15)))
+    max_min = float(cfg.get("kurs_max_alter_min", 15))
+    q = B.frischer_kurs(prices, str(o.get("symbol", "")).upper(), now, max_min)
+    if q is None and o.get("geld") and o.get("produkt_zeit_utc"):
+        q = B.frischer_kurs({"kurse": {"x": {"geld": o["geld"], "brief": o["brief"], "zeit_utc": o["produkt_zeit_utc"]}}},
+                            "x", now, max_min)
     sp = B.spread(q) if q else None
     if sp is None:
         if str(cfg.get("modus")) == "live":
@@ -67,6 +79,38 @@ def spread_check(o, qty, limit, loss, cfg, prices, now, block, warn):
                          % (B.pct(sp, 2), B.eur(cost), B.zahl(share, 0), B.zahl(grenze, 0)))
         elif share > grenze / 2:
             warn.append("Spread %s (%s) = %s %% des Verlusts am Stop" % (B.pct(sp, 2), B.eur(cost), B.zahl(share, 0)))
+
+
+def turbo_check(o, cfg, now, block, warn):
+    if not cfg.get("derivate_erlaubt"):
+        block.append("Derivate sind aus (derivate_erlaubt in trader/config.json)")
+    need = ("basiswert", "richtung", "typ", "knockout", "basis_einstieg", "basis_stop", "hebel", "produkt_zeit_utc")
+    miss = [k for k in need if o.get(k) is None]
+    if miss:
+        block.append("Turbo-Ticket unvollstaendig (%s): mit scalable-turbo neu bauen" % ", ".join(miss))
+        return
+    r, typ = o["richtung"], str(o["typ"]).lower()
+    if (r, typ) not in (("long", "call"), ("short", "put")):
+        block.append("%s passt nicht zu %s (long = Call, short = Put)" % (typ, r))
+    e, s, ko = float(o["basis_einstieg"]), float(o["basis_stop"]), float(o["knockout"])
+    stop_ab = abs(e - s)
+    hinter = (ko < s) if r == "long" else (ko > s)
+    ko_ab = (e - ko) if r == "long" else (ko - e)
+    faktor = float(cfg.get("ko_abstand_faktor", 2.0))
+    if not hinter:
+        block.append("Knock-out %s liegt nicht hinter dem Stop %s" % (B.zahl(ko), B.zahl(s)))
+    elif stop_ab and ko_ab / stop_ab + 1e-9 < faktor:
+        block.append("Knock-out nur %sx so weit weg wie der Stop (ko_abstand_faktor %s)"
+                     % (B.zahl(ko_ab / stop_ab, 1), B.zahl(faktor, 1)))
+    if float(o["hebel"]) > float(cfg.get("max_hebel", 20)) + 1e-9:
+        block.append("Hebel %s ueber max_hebel %s" % (B.zahl(o["hebel"], 1), B.zahl(cfg.get("max_hebel", 20), 0)))
+    max_min = float(cfg.get("kurs_max_alter_min", 15))
+    if B.frischer_kurs({"kurse": {"x": {"zeit_utc": o["produkt_zeit_utc"]}}}, "x", now, max_min) is None:
+        block.append("Turbo-Kurs aelter als %d Minuten: neu quotieren (get_security_quote) und scalable-turbo neu rechnen"
+                     % max_min)
+    warn.append("Knock-out bei %s %s: Totalverlust moeglich, auch ueber Nacht; glattstellen bis %s Uhr ist Pflicht"
+                % (o["basiswert"], B.zahl(ko), o.get("glatt_bis")))
+    warn.append("Emittentenrisiko %s" % (o.get("emittent") or "(Emittent unbekannt)"))
 
 
 def check_order(o, cfg, portfolio, stats, now, prices=None):
@@ -85,39 +129,47 @@ def check_order(o, cfg, portfolio, stats, now, prices=None):
         block.append("Ordertyp %r gibt es bei Scalable nicht (market, limit, stop, stop_limit)" % o.get("ordertyp"))
     if block:
         return block, warn
+    derivat = o.get("instrument") == "turbo" or o.get("art") == "derivat"
     if side == "sell":
         if qty > held(portfolio, sym) + 1e-9:
             block.append("Verkauf von %d Stueck, im Bestand %s: Leerverkauf gibt es hier nicht" % (qty, B.zahl(held(portfolio, sym), 0)))
-        ok, why = B.handelbar(sym, venue, now)
+        ok, why = B.handelbar(sym, venue, now, derivat=derivat or B.ist_isin(sym))
         if not ok:
             warn.append(why)
         return block, warn
-    ref = B.referenz(sym)
-    if sym in [s.upper() for s in cfg.get("gesperrt", [])]:
-        block.append("%s steht auf der Sperrliste" % sym)
-    ok, why = B.handelbar(sym, venue, now)
+    bsym = str(B.basis(o)).upper()
+    ref = B.referenz(bsym)
+    gesperrt = [s.upper() for s in cfg.get("gesperrt", [])]
+    for x in sorted({sym, bsym}):
+        if x in gesperrt:
+            block.append("%s steht auf der Sperrliste" % x)
+    if o.get("instrument") == "turbo":
+        turbo_check(o, cfg, now, block, warn)
+    elif B.ist_isin(sym) or derivat:
+        block.append("Derivat ohne Turbo-Angaben: nur Knock-outs aus scalable-turbo werden geprueft")
+    ok, why = B.handelbar(bsym, venue, now, derivat=derivat)
     if not ok:
         block.append(why)
     day = B.session_day(now, ref)
-    win = B.fenster(sym, cfg)
+    win = B.fenster(bsym, cfg)
     try:
         sess = B.session(day, ref)
     except B.BoersenFehler as e:
         sess = None
         block.append(str(e))
     if sess:
-        start, end = B.zeit_utc(sym, day, win["nicht_vor"]), B.zeit_utc(sym, day, win["nicht_nach"])
+        start, end = B.zeit_utc(bsym, day, win["nicht_vor"]), B.zeit_utc(bsym, day, win["nicht_nach"])
         if not (start <= now <= end):
             block.append("Ausserhalb des Einstiegsfensters %s-%s Uhr" % (B.fmt_berlin(start), B.fmt_berlin(end)))
     elif not block:
-        block.append("Heute keine Referenz-Session fuer %s" % sym)
+        block.append("Heute keine Referenz-Session fuer %s" % bsym)
     limit = o.get("limit_eur") or o.get("einstieg_eur")
     stop = o.get("stop_eur")
     if not limit:
         block.append("Kein Limit/Einstieg in EUR: Verlust am Stop nicht messbar")
         return block, warn
     volume = qty * float(limit)
-    fees = B.roundtrip_gebuehr(venue, volume, cfg)
+    fees = B.roundtrip_gebuehr(venue, volume, cfg, bool(o.get("partner")))
     if stop is None or float(stop) >= float(limit):
         if cfg.get("stop_pflicht", True):
             block.append("Kein Stop unter dem Limit (stop_pflicht)")
@@ -156,13 +208,14 @@ def check_order(o, cfg, portfolio, stats, now, prices=None):
         block.append("Position %s ueber %s %% des Budgets" % (B.eur(volume), cfg["max_position_pct"]))
     if volume < cfg.get("min_order_eur", 0):
         warn.append("Volumen %s unter min_order_eur" % B.eur(volume))
-    if B.waehrung(sym) == "USD":
+    if B.waehrung(bsym) == "USD":
         warn.append("US-Titel: EUR-Preise aus Umrechnung, vor der Order mit Scalables Kurs abgleichen")
     if sess and not (sess[0] <= now < sess[1]):
         warn.append("Ausserhalb der Referenz-Session: Spreads an gettex/EIX sind dann breiter")
     if str(cfg.get("modus")) != "live":
         warn.append("Papiermodus: scalable-order bucht nur simuliert")
     return block, warn
+
 
 
 def run(orders, cfg, portfolio, state, now, prices=None):
@@ -179,10 +232,11 @@ def run(orders, cfg, portfolio, state, now, prices=None):
             stats["orders"] += 1
             lim, st = o.get("limit_eur"), o.get("stop_eur")
             if lim:
-                stats["reserviert"] += o["stueck"] * lim + B.ordergebuehr(o["handelsplatz"], o["stueck"] * lim,
-                                                                         cfg.get("preismodell"), cfg.get("gebuehren"))
+                stats["reserviert"] += o["stueck"] * lim + B.order_gebuehr(o["handelsplatz"], o["stueck"] * lim, cfg,
+                                                                          bool(o.get("partner")))
             if lim and st:
-                stats["offenes_risiko"] += o["stueck"] * (lim - st) + B.roundtrip_gebuehr(o["handelsplatz"], o["stueck"] * lim, cfg)
+                stats["offenes_risiko"] += o["stueck"] * (lim - st) + B.roundtrip_gebuehr(
+                    o["handelsplatz"], o["stueck"] * lim, cfg, bool(o.get("partner")))
     return {"erstellt_von": "scalable-risiko", "datum": day, "zeit": B.fmt_berlin(now, True),
             "zeit_utc": now.isoformat() + "Z", "urteile": out}
 

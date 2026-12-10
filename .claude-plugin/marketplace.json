@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "scalable-day-trader",
-      "description": "Scanner, News, Einstiegs-Timer, Ausstiegsplaner, Zeitmaschine (10.000 Simulationen), Budget, Risiko, Order über Scalables MCP (Papiermodus als Standard, nie ohne dein Ja), Alarme, Steuer-Rechner und Journal-Auswertung.",
+      "description": "Scanner, News, Einstiegs-Timer, Ausstiegsplaner, Zeitmaschine (10.000 Simulationen), Budget, Risiko, Order über Scalables MCP (Papiermodus als Standard, nie ohne dein Ja), Alarme, Steuer-Rechner, Journal-Auswertung und Long/Short mit Knock-out-Turbos.",
       "source": "./",
       "category": "productivity",
       "homepage": "https://github.com/koljasagorski/german-day-trading"

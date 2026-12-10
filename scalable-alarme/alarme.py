@@ -136,7 +136,7 @@ def evaluate(rules, quotes, state, now, cfg):
 
 def text(r):
     t = r["typ"]
-    sym = r.get("symbol") or ""
+    sym = r.get("produkt") or r.get("symbol") or ""
     if t == "zeit":
         return "ZEIT %s Uhr: %s" % (r["wert"], r.get("notiz") or "")
     if t == "glatt":
@@ -153,8 +153,49 @@ def text(r):
         return "STOP %s bei %s erreicht: pruefen, ob die Stop-Order bei Scalable ausgefuehrt wurde." % (sym, B.eur(r["wert"]))
     if t == "ziel":
         return "ZIEL %s bei %s erreicht: Stop-Loss loeschen und verkaufen (scalable-order flatten)." % (sym, B.eur(r["wert"]))
-    return "%s %s %s %s (Kurs %s)" % (sym, "ueber" if t == "ueber" else "unter", B.zahl(r["wert"]), r.get("notiz") or "",
+    return "%s %s %s %s (Kurs %s)" % (r.get("symbol") or "", "ueber" if t == "ueber" else "unter", B.zahl(r["wert"]), r.get("notiz") or "",
                                        B.zahl(r.get("kurs")))
+
+
+def aktien_alarme(o, cfg, plan):
+    sym = o["symbol"]
+    new = []
+    if o.get("stop_eur"):
+        new.append({"symbol": sym, "typ": "stop", "wert": o["stop_eur"]})
+    if o.get("ziel_eur"):
+        new.append({"symbol": sym, "typ": "ziel", "wert": o["ziel_eur"]})
+    lim = o.get("limit_eur") or o.get("einstieg_eur")
+    k = float(cfg.get("einstand_bei_r", 1.0) or 0)
+    if o.get("stop_eur") and lim and k:
+        one_r = round(float(lim) + k * (float(lim) - float(o["stop_eur"])), 2)
+        if not o.get("ziel_eur") or one_r < float(o["ziel_eur"]):
+            new.append({"symbol": sym, "typ": "einstand", "wert": one_r})
+    new.append({"symbol": sym, "typ": "verfall", "wert": B.fenster(sym, cfg)["nicht_nach"]})
+    new.append({"symbol": sym, "typ": "glatt", "wert": plan.get("glatt_bis") or B.fenster(sym, cfg)["glatt_bis"]})
+    return new
+
+
+def turbo_alarme(o, cfg, plan):
+    """Alarme fuer einen Turbo auf den Basiswert (den liefert jede Kursquelle, auch Yahoo).
+    Long: Stop unter, Ziel ueber; Short (Put): umgekehrt."""
+    base, isin = o["basiswert"], o["symbol"]
+    short = o.get("richtung") == "short"
+    e, s, t = float(o["basis_einstieg"]), float(o["basis_stop"]), float(o["basis_ziel"])
+    hin, zur = ("unter", "ueber") if short else ("ueber", "unter")
+    new = [{"symbol": base, "typ": zur, "wert": s, "produkt": isin,
+            "notiz": "STOP Turbo %s: pruefen, ob die Stop-Order ausgefuehrt wurde (list_portfolio_transactions)" % isin},
+           {"symbol": base, "typ": hin, "wert": t, "produkt": isin,
+            "notiz": "ZIEL Turbo %s: Stop loeschen (cancel_order), dann scalable-order flatten --symbol %s" % (isin, isin)}]
+    k = float(cfg.get("einstand_bei_r", 1.0) or 0)
+    one_r = round(e + k * (e - s), 4)
+    if k and ((one_r > t) if short else (one_r < t)):
+        new.append({"symbol": base, "typ": hin, "wert": one_r, "produkt": isin,
+                    "notiz": "+1R Turbo %s: Stop auf Einstand nachziehen (scalable-order nachziehen --symbol %s)"
+                    % (isin, isin)})
+    new.append({"symbol": base, "typ": "verfall", "wert": B.fenster(base, cfg)["nicht_nach"], "produkt": isin})
+    new.append({"symbol": base, "typ": "glatt", "wert": plan.get("glatt_bis") or B.fenster(base, cfg)["glatt_bis"],
+                "produkt": isin})
+    return new
 
 
 def main(argv=None):
@@ -188,17 +229,7 @@ def main(argv=None):
                     raise B.BoersenFehler("Kein Kauf-Ticket in trader/orders.json")
                 o = buys[0]
                 sym = o["symbol"]
-                if o.get("stop_eur"):
-                    new.append({"symbol": sym, "typ": "stop", "wert": o["stop_eur"]})
-                if o.get("ziel_eur"):
-                    new.append({"symbol": sym, "typ": "ziel", "wert": o["ziel_eur"]})
-                lim = o.get("limit_eur") or o.get("einstieg_eur")
-                if o.get("stop_eur") and lim and cfg.get("einstand_bei_r", 1.0):
-                    one_r = round(float(lim) + float(cfg.get("einstand_bei_r", 1.0)) * (float(lim) - float(o["stop_eur"])), 2)
-                    if not o.get("ziel_eur") or one_r < float(o["ziel_eur"]):
-                        new.append({"symbol": sym, "typ": "einstand", "wert": one_r})
-                new.append({"symbol": sym, "typ": "verfall", "wert": B.fenster(sym, cfg)["nicht_nach"]})
-                new.append({"symbol": sym, "typ": "glatt", "wert": plan.get("glatt_bis") or B.fenster(sym, cfg)["glatt_bis"]})
+                new = turbo_alarme(o, cfg, plan) if o.get("instrument") == "turbo" else aktien_alarme(o, cfg, plan)
             else:
                 if not a.typ or a.wert is None:
                     raise B.BoersenFehler("add braucht --typ und --wert (oder --from-plan)")

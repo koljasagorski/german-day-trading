@@ -30,7 +30,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_gemeinsam"))
 import boerse as B  # noqa: E402
 
-TEILFREI = {"aktie": 0.0, "etf": 0.30, "sonstige": 0.0}
+TEILFREI = {"aktie": 0.0, "etf": 0.30, "derivat": 0.0, "sonstige": 0.0}
 
 
 def _cent(x):

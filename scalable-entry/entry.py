@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import boerse as B  # noqa: E402
 
 
-def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir="trader"):
+def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir="trader", richtung="long"):
     ref = B.referenz(symbol)
     day = B.session_day(now, ref)
     s = B.session(day, ref)
@@ -39,8 +39,9 @@ def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir
         return {"status": "warten", "symbol": symbol,
                 "grund": "Range laeuft bis %s Uhr" % B.fmt_berlin(s[0] + B.TD(minutes=or_minutes))}
     bars = [b for b in B.kerzen(symbol, cfg, offline, trader_dir, "1d", "5m", getter) if s[0] <= b[0] < s[1]]
-    status, info = B.orb_trigger(bars, s[0], now, or_minutes)
-    out = {"symbol": symbol, "setup": "orb", "side": "buy", "datum": berlin_day.isoformat(),
+    short = richtung == "short"
+    status, info = B.orb_trigger(bars, s[0], now, or_minutes, side="sell" if short else "buy")
+    out = {"symbol": symbol, "setup": "orb", "side": "buy", "richtung": richtung, "datum": berlin_day.isoformat(),
            "waehrung": B.waehrung(symbol), "referenz": ref}
     if status == "keine_range":
         out.update(status="warten", grund="Noch keine vollstaendige Range in den Daten")
@@ -60,7 +61,8 @@ def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir
         return out
     done = B.complete_bars(bars, now)
     out.update(status="warten", letzter_schluss=round(done[-1][4], 4) if done else None,
-               grund="Noch kein Schluss ueber %s" % B.zahl(info["high"]))
+               grund="Noch kein Schluss %s %s" % ("unter" if short else "ueber",
+                                                       B.zahl(info["low"] if short else info["high"])))
     return out
 
 
@@ -72,8 +74,10 @@ def say(r):
     if "range_hoch" in r:
         line += ": Range %s-%s %s" % (B.zahl(r["range_tief"]), B.zahl(r["range_hoch"]), r["waehrung"])
     if st == "ausgeloest":
-        line += ", Schluss %s um %s Uhr ueber dem Range-Hoch. Einstieg %s." % (
-            B.zahl(r["einstieg"]), r["ausgeloest_um"], B.zahl(r["einstieg"]))
+        line += ", Schluss %s um %s Uhr %s. Einstieg %s%s." % (
+            B.zahl(r["einstieg"]), r["ausgeloest_um"],
+            "unter dem Range-Tief" if r.get("richtung") == "short" else "ueber dem Range-Hoch", B.zahl(r["einstieg"]),
+            " (short: nur ueber einen Put-Turbo, scalable-turbo)" if r.get("richtung") == "short" else "")
     elif r.get("grund"):
         line += ". " + r["grund"] + "."
     return line
@@ -85,6 +89,8 @@ def main(argv=None):
     p.add_argument("symbol")
     p.add_argument("--setup", default="orb", choices=["orb"])
     p.add_argument("--or-minuten", type=int, default=15)
+    p.add_argument("--richtung", choices=["long", "short"], default="long",
+                   help="short: Schluss unter dem Range-Tief (umsetzbar nur mit Put-Turbo)")
     p.add_argument("--every", type=int, default=30)
     p.add_argument("--max-checks", type=int, default=600)
     p.add_argument("--offline")
@@ -99,7 +105,7 @@ def main(argv=None):
     try:
         while True:
             now = B.parse_now(a.now)
-            r = check(sym, now, cfg, a.offline, a.or_minuten, trader_dir=a.trader_dir)
+            r = check(sym, now, cfg, a.offline, a.or_minuten, trader_dir=a.trader_dir, richtung=a.richtung)
             n += 1
             if a.cmd == "check" or r["status"] != "warten" or n >= a.max_checks or a.now:
                 break

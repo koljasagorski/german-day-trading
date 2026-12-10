@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 UA = "Mozilla/5.0 (compatible; scalable-day-trader/%s)" % VERSION
 YAHOO_HOSTS = ("https://query2.finance.yahoo.com", "https://query1.finance.yahoo.com")
 PAUSE = 0.3
@@ -262,9 +262,10 @@ def venue_window(day, venue):
     return berlin_to_utc(DT.combine(day, v["open"])), berlin_to_utc(DT.combine(day, close))
 
 
-def handelbar(symbol, venue, now):
-    """(ok, grund): Ist der Titel jetzt an diesem Handelsplatz handelbar?"""
-    if referenz(symbol) == "us" and venue == "xetra":
+def handelbar(symbol, venue, now, derivat=False):
+    """(ok, grund): Ist der Titel jetzt an diesem Handelsplatz handelbar?
+    derivat=True: ein in Deutschland begebenes Hebelprodukt (ISIN), auch auf US-Basiswerte."""
+    if not derivat and referenz(symbol) == "us" and venue == "xetra":
         return False, "US-Aktien handelt Scalable ueber gettex oder EIX, nicht ueber Xetra"
     win = venue_window(berlin_day(now), venue)
     name = HANDELSPLAETZE[venue]["name"]
@@ -303,8 +304,30 @@ def ordergebuehr(venue, volumen_eur, modell="free", overrides=None):
     return float(table[venue])
 
 
-def roundtrip_gebuehr(venue, volumen_eur, cfg):
-    return 2 * ordergebuehr(venue, volumen_eur, cfg.get("preismodell"), cfg.get("gebuehren"))
+def roundtrip_gebuehr(venue, volumen_eur, cfg, partner=False):
+    return 2 * order_gebuehr(venue, volumen_eur, cfg, partner)
+
+
+# Derivate von PRIME-Partnern (Stand 12/2026, u. a. HSBC): 0,99 EUR im FREE Broker,
+# im PRIME+ 0 EUR ab 250 EUR Ordervolumen. Andere Emittenten kosten wie Aktien am
+# Handelsplatz. Welche Emittenten Partner sind, zeigt die Scalable-App; die
+# Vorschau (preview_buy_order) nennt die echten Kosten.
+DERIVAT_PARTNER_GEBUEHR = 0.99
+
+
+def order_gebuehr(venue, volumen_eur, cfg, partner=False):
+    """Gebuehr einer Ausfuehrung; partner=True fuer Derivate eines PRIME-Partners."""
+    if not partner:
+        return ordergebuehr(venue, volumen_eur, cfg.get("preismodell"), cfg.get("gebuehren"))
+    modell = str(cfg.get("preismodell") or "free").lower()
+    if modell.startswith("prime") and volumen_eur >= PRIME_GRATIS_AB:
+        return 0.0
+    return float((cfg.get("gebuehren") or {}).get("derivat_partner", DERIVAT_PARTNER_GEBUEHR))
+
+
+def ist_partner(emittent, cfg):
+    e = str(emittent or "").lower()
+    return bool(e) and any(p.lower() in e for p in cfg.get("derivate_partner") or [])
 
 
 ABGELTUNG = 0.25
@@ -337,6 +360,13 @@ def eur(x):
     whole, frac = s.split(".")
     whole = "{:,}".format(int(whole)).replace(",", ".")
     return ("-" if x < 0 else "") + whole + "," + frac + " EUR"
+
+
+def preis(x):
+    """Kurs in EUR mit passender Genauigkeit: unter 1 EUR drei Nachkommastellen (Turbos)."""
+    if x is None:
+        return "?"
+    return zahl(x, 3) + " EUR" if abs(x) < 1 else eur(x)
 
 
 def zahl(x, nd=2):
@@ -402,6 +432,11 @@ DEFAULT_CONFIG = {
     "quelle": "auto",
     "max_spread_anteil_pct": 25,
     "kurs_max_alter_min": 15,
+    "derivate_erlaubt": False,
+    "handelsplatz_derivate": "gettex",
+    "derivate_partner": ["HSBC"],
+    "ko_abstand_faktor": 2.0,
+    "max_hebel": 20,
 }
 
 
@@ -418,6 +453,17 @@ def load_config(path="trader/config.json"):
 
 def venue_for(symbol, cfg):
     return cfg["handelsplatz_us"] if referenz(symbol) == "us" else cfg["handelsplatz_de"]
+
+
+def ist_isin(text):
+    """DE000HS0ABC1 und Co.: 2 Buchstaben, 9 Zeichen, 1 Pruefziffer."""
+    return bool(re.match(r"^[A-Z]{2}[A-Z0-9]{9}[0-9]$", str(text or "").upper()))
+
+
+def basis(order):
+    """Symbol, nach dem sich Uhr, Fenster und Waehrung richten: bei Hebelprodukten
+    der Basiswert (SAP.DE, AAPL), sonst das Symbol selbst."""
+    return order.get("basiswert") or order.get("symbol")
 
 
 def fenster(symbol, cfg):

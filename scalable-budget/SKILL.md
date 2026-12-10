@@ -72,6 +72,12 @@ Fuer viele Trades lohnt sich der Blick auf EIX und PRIME+.
 | einstieg_us | 09:45-15:00, glatt 15:50 | New Yorker Zeit |
 | modus | papier | papier oder live |
 | kirchensteuer | 0 | 0, 8 oder 9 |
+| quelle | auto | Kursquelle: auto (Scalable-Dateien, sonst Yahoo), scalable, yahoo |
+| kurs_max_alter_min | 15 | so alt duerfen Scalable-Kurse und -Kerzen sein |
+| max_spread_anteil_pct | 25 | Spread hoechstens dieser Anteil am Verlust am Stop |
+| einstand_bei_r | 1.0 | Alarm "Stop nachziehen" bei diesem Vielfachen von R (0 = aus) |
+| derivate_erlaubt | false | Turbos (scalable-turbo) nur mit true |
+| ko_abstand_faktor / max_hebel | 2.0 / 20 | Grenzen fuer Turbos |
 
 ## US-Titel
 
@@ -79,6 +85,12 @@ Yahoo liefert US-Kurse in USD, Scalable handelt in EUR. Die Umrechnung mit
 `eurusd` ist eine Naeherung: Vor der Order den EUR-Kurs mit `get_security_quote`
 holen und Stop und Limit im gleichen prozentualen Abstand setzen. Der Manager warnt
 bei jedem US-Ticket.
+
+## Short und Hebel
+
+Fuer einen Short-Plan rechnet scalable-budget nicht: Leerverkauf gibt es bei
+Scalable nicht. Short und Hebel laufen ueber scalable-turbo, das die Stueckzahl fuer
+den Turbo selbst rechnet.
 
 Danach immer scalable-risiko. Eine Order gibt es nur nach PASS und deinem "ja" in
 scalable-order.
