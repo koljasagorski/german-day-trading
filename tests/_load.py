@@ -8,6 +8,7 @@ import os
 import random
 import sys
 
+os.environ["SCALABLE_TRADER_TEST"] = "1"  # nur Tests duerfen die Uhr im Order-Tor pinnen
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, os.path.join(ROOT, "_gemeinsam"))

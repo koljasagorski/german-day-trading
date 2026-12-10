@@ -47,5 +47,8 @@
     "HSBC"
   ],
   "ko_abstand_faktor": 2.0,
-  "max_hebel": 20
+  "max_hebel": 20,
+  "kurs_pflicht_live": true,
+  "max_limit_ueber_brief_pct": 2,
+  "market_kauf_erlaubt": false
 }
