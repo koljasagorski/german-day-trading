@@ -2,7 +2,7 @@
 
 # Scalable Day-Trader
 
-**12 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
+**13 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
 
 Charts scannen, News lesen, den Einstieg abpassen, den Ausstieg vorher festlegen,
 den Trade 10.000-mal simulieren, in Euro inklusive Gebühren und Abgeltungsteuer
@@ -47,7 +47,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | News | Yahoo + SEC 8-K | Yahoo (DE/EN) + Scalables `get_security_news`, Tags für **Ad-hoc**, Gewinnwarnung, Kapitalmaßnahme |
 | Regeln | PDT-Guard | entfällt, dafür Gebührenanteil-Grenze und Netto-Chance:Risiko |
 
-## Die zwölf Skills
+## Die dreizehn Skills
 
 | Befehl | Rolle | Was er tut |
 | --- | --- | --- |
@@ -63,6 +63,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
 | `/scalable-turbo` | Long/Short mit Hebel | Knock-out-Turbo zum Plan wählen (Call long, Put short), Abstand zur Schwelle, Hebel, Stückzahl inkl. Spread |
 | `/scalable-journal` | Journal | Trefferquote, Erwartung in Euro und R, Gebühren, Drawdown, Live-Check nach den Papierwochen |
+| `/scalable-routine` | Papier-Routine | Spielt jeden Xetra-Tag abends allein im Papiermodus durch und schreibt Journal und Tagesbericht |
 
 ## So läuft ein Handelstag
 
@@ -114,6 +115,35 @@ Die Zahlen stammen aus den Offline-Tests dieses Repos, nicht aus echten Kursen.
    verkaufen: **+69,82 EUR nach Gebühren**.
 10. **`/scalable-steuer`**: Liegt noch Freistellungsauftrag frei, bleiben die
     69,82 EUR. Ist er verbraucht, bleiben von 100 EUR Gewinn 73,63 EUR.
+
+## Papier-Routine: Wochen sammeln ohne dabeizusitzen
+
+Bevor echtes Geld fließt, braucht die Regel Wochen an Papiertrades. `/scalable-routine`
+sammelt sie allein: Eine geplante Aufgabe startet werktags um 17:40 Uhr, spielt den Tag
+Kerze für Kerze nach (Opening-Range-Breakout auf deutschen Titeln, Stop an der
+Range-Mitte, Ziel 2R, Stückzahl aus dem Max-Verlust, `scalable-risiko` prüft, Glattstellen
+um 17:20 Uhr) und schickt dir den Tagesbericht mit Trefferquote, R, Gebühren und Live-Check.
+
+- **Warum abends?** Im Papiermodus gibt es keine echte Ausführung. Jede Entscheidung sieht
+  nur die Kerzen, die zu dem Zeitpunkt abgeschlossen waren. Das ergibt denselben Papiertag
+  wie live, aber mit einer kurzen Sitzung statt einer ganztägigen.
+- **Vorsichtig gerechnet:** Kauf erst in der Kerze nach dem Signal, sonst verfällt das
+  Limit. Liegen Stop und Ziel in derselben Kerze, zählt der Stop. Stop und Glattstellen
+  kosten 0,05 % Schlupf (`papier_schlupf_pct`), dazu die Scalable-Gebühren.
+- **Zustand:** Eine Cloud-Sitzung behält nichts. `scalable-routine/geplant.sh` holt Config
+  und Journal vom Branch `claude/papier-journal`, spielt die offenen Tage (verpasste bis zu
+  fünf werden nachgeholt) und committet das Ergebnis dorthin zurück. Code und `main`
+  bleiben unberührt.
+- **Kursdaten:** Yahoo braucht eine Cloud-Umgebung mit Netzzugang. Mit Scalables Connector
+  (nur lesen) legt Claude die Kerzen vorher mit `get_security_chart` ab.
+- **Nie live:** Die Routine ruft keine Order-Tools, und steht `"modus": "live"` in der
+  Config, bricht sie ab. Ob und wann du live gehst, entscheidest du nach dem Live-Check.
+
+```bash
+python3 scalable-routine/routine.py tag                       # heute (ab 17:25 Uhr) + verpasste Tage
+python3 scalable-routine/routine.py tag --datum 2026-12-09    # einen Tag nachspielen
+bash scalable-routine/geplant.sh                              # Cloud-Lauf mit Zustand auf dem Branch
+```
 
 ## Installation
 
@@ -269,6 +299,7 @@ python3 scalable-steuer/steuer.py                          # Jahr nach Abgeltung
 python3 scalable-turbo/turbo.py kandidaten --datei K.json  # Turbo zum Plan -> trader/produkt.json
 python3 scalable-turbo/turbo.py order --write              # Turbo-Ticket -> trader/orders.json
 python3 scalable-journal/journal.py --modus papier         # Bilanz + Live-Check
+python3 scalable-routine/routine.py tag                    # Papier-Routine: Tag simuliert durchspielen
 ```
 
 ### Kursdaten: Scalable zuerst
@@ -295,7 +326,7 @@ cd tests && python3 -m unittest -v
 
 Die Tests laufen offline auf synthetischen, reproduzierbaren Kerzen (`tests/_load.py`)
 und prüfen Uhr und Zeitumstellung, Feiertage, Gebühren, Steuerformeln, die
-Ja-Prüfung und den ganzen Ablauf vom Scan bis zum Steuer-Journal.
+Ja-Prüfung, den ganzen Ablauf vom Scan bis zum Steuer-Journal und die Papier-Routine.
 
 ## Dateien
 
@@ -313,6 +344,7 @@ scalable-alarme/       SKILL.md, alarme.py
 scalable-steuer/       SKILL.md, steuer.py
 scalable-turbo/        SKILL.md, turbo.py
 scalable-journal/      SKILL.md, journal.py
+scalable-routine/      SKILL.md, routine.py, geplant.sh
 tests/                 unittest, synthetische Daten
 ```
 

@@ -40,6 +40,7 @@
   "live_min_trades": 30,
   "live_min_profitfaktor": 1.2,
   "live_max_drawdown_tage": 3,
+  "papier_schlupf_pct": 0.05,
   "derivate_erlaubt": false,
   "handelsplatz_derivate": "gettex",
   "derivate_partner": [
