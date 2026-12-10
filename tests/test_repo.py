@@ -8,11 +8,12 @@ import unittest
 from _load import ROOT
 
 SKILLS = ["scalable-scanner", "scalable-news", "scalable-entry", "scalable-exit", "scalable-zeitmaschine",
-          "scalable-budget", "scalable-risiko", "scalable-order", "scalable-alarme", "scalable-steuer"]
+          "scalable-budget", "scalable-risiko", "scalable-order", "scalable-alarme", "scalable-steuer",
+          "scalable-journal"]
 SCRIPTS = {"scalable-scanner": "scan.py", "scalable-news": "news.py", "scalable-entry": "entry.py",
            "scalable-exit": "exit.py", "scalable-zeitmaschine": "zeitmaschine.py", "scalable-budget": "size.py",
            "scalable-risiko": "check.py", "scalable-order": "ticket.py", "scalable-alarme": "alarme.py",
-           "scalable-steuer": "steuer.py"}
+           "scalable-steuer": "steuer.py", "scalable-journal": "journal.py"}
 ORDER_PATH = ["scalable-scanner", "scalable-entry", "scalable-exit", "scalable-zeitmaschine", "scalable-budget",
               "scalable-risiko", "scalable-order", "scalable-alarme"]
 
@@ -30,7 +31,7 @@ def frontmatter(path):
 
 
 class Repo(unittest.TestCase):
-    def test_zehn_skill_ordner(self):
+    def test_alle_skill_ordner(self):
         found = sorted(d for d in os.listdir(ROOT) if os.path.isfile(os.path.join(ROOT, d, "SKILL.md")))
         self.assertEqual(found, sorted(SKILLS))
 

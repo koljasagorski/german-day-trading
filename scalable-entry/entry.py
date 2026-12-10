@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import boerse as B  # noqa: E402
 
 
-def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None):
+def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir="trader"):
     ref = B.referenz(symbol)
     day = B.session_day(now, ref)
     s = B.session(day, ref)
@@ -38,7 +38,7 @@ def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None):
     if now < s[0] + B.TD(minutes=or_minutes):
         return {"status": "warten", "symbol": symbol,
                 "grund": "Range laeuft bis %s Uhr" % B.fmt_berlin(s[0] + B.TD(minutes=or_minutes))}
-    bars = [b for b in B.load_bars(symbol, offline, "1d", "5m", getter) if s[0] <= b[0] < s[1]]
+    bars = [b for b in B.kerzen(symbol, cfg, offline, trader_dir, "1d", "5m", getter) if s[0] <= b[0] < s[1]]
     status, info = B.orb_trigger(bars, s[0], now, or_minutes)
     out = {"symbol": symbol, "setup": "orb", "side": "buy", "datum": berlin_day.isoformat(),
            "waehrung": B.waehrung(symbol), "referenz": ref}
@@ -99,7 +99,7 @@ def main(argv=None):
     try:
         while True:
             now = B.parse_now(a.now)
-            r = check(sym, now, cfg, a.offline, a.or_minuten)
+            r = check(sym, now, cfg, a.offline, a.or_minuten, trader_dir=a.trader_dir)
             n += 1
             if a.cmd == "check" or r["status"] != "warten" or n >= a.max_checks or a.now:
                 break

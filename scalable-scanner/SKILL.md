@@ -62,11 +62,15 @@ Eine Kerze zaehlt erst, wenn sie fertig ist (Beginn + 5 Minuten <= Uhr).
 
 ## Daten
 
-Yahoo Finance (inoffiziell, kann verzoegert sein oder drosseln). Ist Scalables MCP
-verbunden, kann Claude Kerzen auch mit `get_security_chart` holen, als
+Erste Quelle ist Scalable. Ist der Connector verbunden, holt Claude die Kerzen mit
+`get_security_chart` und speichert sie als
 `{"symbol": "SAP.DE", "bars": [[unix_ts, open, high, low, close, volume], ...]}`
-speichern und mit `--offline DATEI` einlesen. Wichtiges vor einer Order immer mit
-`get_security_quote` gegen Scalables Kurs pruefen.
+unter `trader/kurse/SYMBOL.json` (5 Minuten) bzw. `trader/kurse/tag/SYMBOL.json`
+(Tageskerzen). Die Skripte nehmen eine solche Datei, solange sie frisch ist
+(`kurs_max_alter_min`, Tageskerzen 12 Stunden), sonst Yahoo Finance (inoffiziell,
+kann verzoegert sein oder drosseln). `"quelle"` in der Config: `auto` (Standard),
+`scalable` (nie Yahoo) oder `yahoo`. `--offline DATEI` gewinnt immer. Wichtiges vor
+einer Order immer mit `get_security_quote` gegen Scalables Kurs pruefen.
 
 ## Feiertage
 

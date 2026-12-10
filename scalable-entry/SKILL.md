@@ -51,6 +51,9 @@ Einstieg, Zeit (Berlin). scalable-exit liest das.
 - Bei "warten" sagen, worauf gewartet wird (Schluss ueber X) und bis wann.
 - `watch` blockiert die Sitzung; fuer laengeres Beobachten lieber alle paar Minuten
   `check` aufrufen.
+- Ist Scalables Connector verbunden: vor jedem `check` die 5-Minuten-Kerzen mit
+  `get_security_chart` nach `trader/kurse/SYMBOL.json` schreiben (Format wie in
+  scalable-scanner). Das Skript nimmt die frische Datei vor Yahoo.
 - Vor dem Weitergeben den aktuellen Kurs mit Scalables `get_security_quote`
-  abgleichen, wenn der Connector verbunden ist: Yahoo kann verzoegert sein.
+  abgleichen: Yahoo kann verzoegert sein.
 - Bei Ad-hoc-Meldung oder Zahlen am selben Tag (scalable-news) ausdruecklich warnen.

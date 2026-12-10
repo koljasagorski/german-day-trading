@@ -2,7 +2,7 @@
 
 # Scalable Day-Trader
 
-**10 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
+**11 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
 
 Charts scannen, News lesen, den Einstieg abpassen, den Ausstieg vorher festlegen,
 den Trade 10.000-mal simulieren, in Euro inklusive Gebühren und Abgeltungsteuer
@@ -47,7 +47,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | News | Yahoo + SEC 8-K | Yahoo (DE/EN) + Scalables `get_security_news`, Tags für **Ad-hoc**, Gewinnwarnung, Kapitalmaßnahme |
 | Regeln | PDT-Guard | entfällt, dafür Gebührenanteil-Grenze und Netto-Chance:Risiko |
 
-## Die zehn Skills
+## Die elf Skills
 
 | Befehl | Rolle | Was er tut |
 | --- | --- | --- |
@@ -55,12 +55,13 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | `/scalable-news` | News-Monitor | Schlagzeilen je Titel, markiert Ad-hoc, Zahlen, Prognose, Übernahme, Rating |
 | `/scalable-entry` | Einstiegs-Timer | Wartet Kerze für Kerze auf den ersten Schluss über dem Range-Hoch |
 | `/scalable-exit` | Ausstiegsplaner | Stop, Ziel (2R), Glattstellzeit, Umsetzung ohne OCO |
-| `/scalable-zeitmaschine` | Zeitmaschine | 10.000 Simulationen des restlichen Tages + dieselbe Regel an jedem der letzten 60 Tage |
+| `/scalable-zeitmaschine` | Zeitmaschine | 10.000 Simulationen des restlichen Tages + dieselbe Regel an jedem der letzten 60 Tage, Urteil nach Gebühren |
 | `/scalable-budget` | Budget-Manager | Stückzahl in Euro aus Max-Verlust **inklusive Gebühren**, netto am Ziel nach Steuer |
-| `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Duplikate, Cash |
+| `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Duplikate, Cash, Spread |
 | `/scalable-order` | Order-Ausführung | Klartext-Ticket, wörtlich geprüftes **„ja“**, Ablauf über Scalables MCP |
-| `/scalable-alarme` | Kursalarme | Stop, Ziel, Glattstellen, Uhrzeiten; Vorlage für Scalables Preisalarme |
+| `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Vorlage für Scalables Preisalarme |
 | `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
+| `/scalable-journal` | Journal | Trefferquote, Erwartung in Euro und R, Gebühren, Drawdown, Live-Check nach den Papierwochen |
 
 ## So läuft ein Handelstag
 
@@ -78,6 +79,7 @@ flowchart LR
     S --> I[alarme]
     I --> H
     H --> T[steuer]
+    T --> J[journal]
 ```
 
 Alles landet in einem Ordner `trader/` in deinem Projekt, und jeder Skill liest,
@@ -158,7 +160,7 @@ Scalable nennt die Funktion **Agentic Investing** (seit 25. August 2026).
 
 Die Skills nutzen diese Scalable-Tools: `search_securities`, `get_security_quote`,
 `get_security_chart`, `get_security_news`, `get_portfolio_overview`,
-`list_portfolio_transactions`, `create_price_alert`,
+`list_portfolio_transactions`, `list_order_venues`, `create_price_alert`,
 `preview_buy_order` / `submit_buy_order`, `preview_sell_order` / `submit_sell_order`,
 `cancel_order`. Die Python-Skripte selbst sprechen nie mit Scalable. Das tut nur
 Claude, nach deinem Ja.
@@ -195,7 +197,8 @@ Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
 
 ## Sicherheit: drei Tore vor jeder Order
 
-1. **`/scalable-risiko` PASS** für genau diese Order (Fingerabdruck), heute.
+1. **`/scalable-risiko` PASS** für genau diese Order (Fingerabdruck), heute, inklusive
+   Spread-Prüfung, sobald Scalables Geld/Brief-Kurs vorliegt.
 2. **Dein ausdrückliches „ja“** im Chat. „ok“, „passt“, „ja, aber…“, „ja alle“ oder
    eine falsche Stückzahl zählen nicht. Ein Ja gilt für eine Order.
 3. **Scalables eigene Bestätigung** nach der Vorschau mit Kosten und
@@ -219,14 +222,26 @@ python3 scalable-zeitmaschine/zeitmaschine.py run          # 10.000 Simulationen
 python3 scalable-budget/size.py --write                    # -> trader/orders.json
 python3 scalable-risiko/check.py                           # PASS / BLOCK
 python3 scalable-order/ticket.py show                      # Tickets, BEREIT oder nicht
-python3 scalable-alarme/alarme.py add --from-plan          # Stop, Ziel, Glattstellen
+python3 scalable-alarme/alarme.py add --from-plan          # Stop, Ziel, +1R, Fensterende, Glattstellen
 python3 scalable-steuer/steuer.py                          # Jahr nach Abgeltungsteuer
+python3 scalable-journal/journal.py --modus papier         # Bilanz + Live-Check
 ```
 
-Kursdaten kommen von Yahoo Finance (inoffiziell, kann verzögert sein). Jedes Skript
-nimmt mit `--offline` auch Kerzen im Format
-`{"symbol": "SAP.DE", "bars": [[unix_ts, open, high, low, close, volume], ...]}`,
-zum Beispiel aus Scalables `get_security_chart`.
+### Kursdaten: Scalable zuerst
+
+Ist der Scalable-Connector verbunden, holt Claude Kerzen mit `get_security_chart`
+und Kurse mit Geld und Brief über `get_security_quote` und legt sie ab:
+
+| Datei | Inhalt |
+| --- | --- |
+| `trader/kurse/SYMBOL.json` | 5-Minuten-Kerzen `{"symbol": "SAP.DE", "bars": [[unix_ts, open, high, low, close, volume], ...]}` |
+| `trader/kurse/tag/SYMBOL.json` | Tageskerzen im selben Format |
+| `trader/prices.json` | `{"kurse": {"SAP.DE": {"kurs": 101.2, "geld": 101.15, "brief": 101.25, "waehrung": "EUR", "zeit_utc": "..."}}}` |
+
+Die Skripte nehmen diese Dateien, solange sie frisch sind (`kurs_max_alter_min`,
+Standard 15 Minuten), sonst Yahoo Finance (inoffiziell, kann verzögert sein).
+`"quelle"` in `trader/config.json`: `auto` (Standard), `scalable` (nie Yahoo) oder
+`yahoo`. `--offline` liest beliebige Dateien im selben Format.
 
 ## Tests
 
@@ -252,6 +267,7 @@ scalable-risiko/       SKILL.md, check.py
 scalable-order/        SKILL.md, ticket.py
 scalable-alarme/       SKILL.md, alarme.py
 scalable-steuer/       SKILL.md, steuer.py
+scalable-journal/      SKILL.md, journal.py
 tests/                 unittest, synthetische Daten
 ```
 

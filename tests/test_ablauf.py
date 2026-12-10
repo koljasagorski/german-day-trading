@@ -221,12 +221,14 @@ class Ablauf(unittest.TestCase):
         self.plan_and_size()
         run(alarme, ["add", "--from-plan"] + self.T)
         rules = self.j("alerts.json")["alarme"]
-        self.assertEqual([r["typ"] for r in rules], ["stop", "ziel", "glatt"])
+        self.assertEqual([r["typ"] for r in rules], ["stop", "ziel", "einstand", "verfall", "glatt"])
+        self.assertEqual(rules[2]["wert"], 102.25)  # Limit 101,00 + 1R (1,25)
         kurse = os.path.join(self.tmp, "kurse.json")
         B.write_json(kurse, {"kurse": {"SAP.DE": {"kurs": 103.0, "zeit_utc": "2026-12-07T10:00:00Z"}}})
         code, out = run(alarme, ["check", "--offline", kurse, "--now", "2026-12-07 11:00"] + self.T)
         self.assertEqual(code, 0)
         self.assertIn("ZIEL", out)
+        self.assertIn("+1R", out)
         code, out = run(alarme, ["check", "--offline", kurse, "--now", "2026-12-07 11:05"] + self.T)
         self.assertEqual(code, 2)  # klingelt nur einmal
         code, out = run(alarme, ["check", "--offline", kurse, "--now", "2026-12-07 17:21"] + self.T)

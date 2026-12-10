@@ -1,7 +1,7 @@
 {
   "name": "scalable-day-trader",
-  "description": "10 Claude-Skills fürs Daytrading mit Scalable Capital: Xetra, gettex und EIX, Euro-Gebühren, Abgeltungsteuer, Order über Scalables MCP, nie ohne dein Ja.",
-  "version": "1.0.0",
+  "description": "11 Claude-Skills fürs Daytrading mit Scalable Capital: Xetra, gettex und EIX, Euro-Gebühren, Abgeltungsteuer, Order über Scalables MCP, nie ohne dein Ja.",
+  "version": "1.1.0",
   "author": {
     "name": "koljasagorski",
     "url": "https://github.com/koljasagorski"

@@ -36,7 +36,11 @@ python3 "${CLAUDE_SKILL_DIR}/zeitmaschine.py" run --json
    der Stop zum Open (Kursluecke).
 2. **Historie**: Dieselbe Regel (ORB, gleicher Stop-Typ, gleiches R-Vielfaches)
    an jedem vergangenen Tag: ausgeloest, Ziel, Stop, keins, Summe in R.
-3. **Urteil**: "eher guenstig", "nahe am Muenzwurf" oder "eher unguenstig".
+3. **Netto**: Die Round-Trip-Gebuehren am Handelsplatz werden in R umgerechnet
+   (Stueckzahl geschaetzt wie in scalable-budget aus `max_verlust_pro_trade_eur`)
+   und von Mittel und Historie abgezogen. Im Beispiel (Xetra, 3,98 EUR Gebuehren,
+   37 Stueck mit 1,05 EUR Risiko) sind das rund 0,1 R je Trade.
+4. **Urteil** (nach Gebuehren): "eher guenstig", "nahe am Muenzwurf" oder "eher unguenstig".
 
 Session-Zeiten: Xetra 09:00-17:30 Uhr fuer deutsche Titel, NYSE 09:30-16:00
 New York fuer US-Titel. Seed 19 ist Standard, damit jeder dasselbe Ergebnis
@@ -44,9 +48,9 @@ nachrechnen kann.
 
 ## Was es nicht weiss
 
-- **Gebuehren und Steuern**: Ergebnisse in R sind brutto. Bei Scalable kostet ein
-  Round-Trip 1,98-3,98 EUR; Gewinne tragen 26,375 % Abgeltungsteuer + Soli.
-  scalable-budget und scalable-steuer rechnen das ein.
+- **Steuern**: Ergebnisse sind nach Gebuehren, aber vor Steuern. Gewinne tragen
+  26,375 % Abgeltungsteuer + Soli; das rechnet scalable-steuer. Fehlt bei US-Titeln
+  `eurusd`, bleibt die Netto-Zeile leer und das Urteil brutto.
 - **Nachrichten**: Ad-hoc-Meldungen, Zahlen, Hauptversammlungen, Dividendenabschlaege
   und Handelsaussetzungen kommen in 60 Tagen oft gar nicht vor.
 - **Spread und Liquiditaet**: Die Kerzen sind Xetra- bzw. NYSE-Kurse; an gettex/EIX

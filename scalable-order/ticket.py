@@ -8,6 +8,8 @@
     python3 ticket.py papier --index 1 --kurs 245.40          # Papiermodus: simulierte Ausfuehrung
     python3 ticket.py stop --symbol SAP.DE                   # Folge-Ticket: Stop-Loss-Verkauf
     python3 ticket.py flatten --symbol SAP.DE                # Verkaufsticket fuer den ganzen Bestand
+    python3 ticket.py nachziehen --symbol SAP.DE             # neuer Stop-Loss auf Einstand (nach +1R)
+    python3 ticket.py nachziehen --symbol SAP.DE --stop 101.50
     python3 ticket.py log
 
 Ein Ticket ist BEREIT nur, wenn scalable-risiko genau diese Order (Fingerabdruck)
@@ -134,10 +136,16 @@ def mcp_steps(o, cfg):
     sell = o["side"] == "sell"
     pre, sub = ("preview_sell_order", "submit_sell_order") if sell else ("preview_buy_order", "submit_buy_order")
     steps = ["search_securities \"%s\" -> ISIN bestaetigen%s" % (o["symbol"], " (%s)" % o["isin"] if o.get("isin") else ""),
-             "get_security_quote -> aktuellen EUR-Kurs am Handelsplatz %s mit dem Ticket vergleichen" % o.get("handelsplatz"),
+             "list_order_venues -> pruefen, dass %s fuer dieses Wertpapier und Depot freigeschaltet ist; sonst stoppen"
+             % o.get("handelsplatz"),
+             "get_security_quote -> aktuellen EUR-Kurs, Geld und Brief am Handelsplatz %s mit dem Ticket vergleichen "
+             "und nach trader/prices.json schreiben (scalable-risiko prueft damit den Spread)" % o.get("handelsplatz"),
              "%s mit ISIN, %d Stueck, %s, Handelsplatz %s -> Kosten, Basisinformationsblatt und Warnungen zeigen"
              % (pre, o["stueck"], TYP.get(o.get("ordertyp"), o.get("ordertyp")), o.get("handelsplatz")),
              "%s erst nach deinem Ja und Scalables eigener Bestaetigung" % sub]
+    if not sell:
+        steps.append("Gueltigkeit: wenn die Vorschau es anbietet, nur heute. Sonst gilt ein Limit bis zu 360 Tage: "
+                     "nicht ausgefuehrt bis %s Uhr -> cancel_order" % (o.get("glatt_bis") or "zur Glattstellzeit"))
     if not sell and o.get("stop_eur"):
         steps.append("nach der Ausfuehrung: ticket.py stop --symbol %s -> Stop-Loss-Verkauf %s (eigenes Ja)"
                      % (o["symbol"], B.eur(o["stop_eur"])))
@@ -173,8 +181,9 @@ def log(state, now, **rec):
     return rec
 
 
-def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=None):
-    """Bucht eine Ausfuehrung in portfolio.json; ein Verkauf schreibt den Trade ins Journal."""
+def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=None, risiko=None):
+    """Bucht eine Ausfuehrung in portfolio.json; ein Verkauf schreibt den Trade ins Journal.
+    risiko: geplanter Max-Verlust des Kaufs in EUR; das Journal rechnet damit in R."""
     pf = B.read_json(os.path.join(d, "portfolio.json")) or {"cash_eur": cfg["budget_eur"], "bestand": {}}
     pf.setdefault("bestand", {})
     fee = B.ordergebuehr(venue, qty * price, cfg.get("preismodell"), cfg.get("gebuehren"))
@@ -186,6 +195,9 @@ def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=
         pos["einstand_eur"] = round(total / pos["stueck"], 4)
         pos["kaufgebuehren_eur"] = round(pos.get("kaufgebuehren_eur", 0) + fee, 2)
         pos["art"] = art
+        pos.pop("stop_eur", None)
+        if risiko:
+            pos["risiko_eur"] = round(pos.get("risiko_eur", 0) + float(risiko), 2)
         pf["cash_eur"] = round(pf["cash_eur"] - qty * price - fee, 2)
         pf["bestand"][symbol] = pos
     else:
@@ -193,6 +205,9 @@ def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=
             raise B.BoersenFehler("Verkauf %d > Bestand %d" % (qty, pos["stueck"]))
         share = qty / float(pos["stueck"])
         buy_fee = round(pos.get("kaufgebuehren_eur", 0) * share, 2)
+        risk_share = round(pos.get("risiko_eur", 0) * share, 2) if pos.get("risiko_eur") else None
+        if risk_share:
+            pos["risiko_eur"] = round(pos["risiko_eur"] - risk_share, 2)
         result = round(qty * (price - pos["einstand_eur"]) - fee - buy_fee, 2)
         pos["stueck"] -= qty
         pos["kaufgebuehren_eur"] = round(pos.get("kaufgebuehren_eur", 0) - buy_fee, 2)
@@ -205,7 +220,8 @@ def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=
         journal = B.read_json(jpath, {"trades": []})
         journal["trades"].append({"datum": B.berlin_day(now).isoformat(), "symbol": symbol, "art": pos.get("art", art),
                                   "stueck": qty, "kauf_eur": pos["einstand_eur"], "verkauf_eur": price,
-                                  "gebuehren_eur": round(fee + buy_fee, 2), "ergebnis_eur": result})
+                                  "gebuehren_eur": round(fee + buy_fee, 2), "ergebnis_eur": result,
+                                  "risiko_eur": risk_share, "modus": "live" if cfg.get("modus") == "live" else "papier"})
         B.write_json(jpath, journal)
     B.write_json(os.path.join(d, "portfolio.json"), pf)
     return fee, result, pf
@@ -213,7 +229,7 @@ def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="Order-Tickets fuer Scalable Capital")
-    p.add_argument("cmd", choices=["show", "approve", "result", "fill", "papier", "stop", "flatten", "log"])
+    p.add_argument("cmd", choices=["show", "approve", "result", "fill", "papier", "stop", "flatten", "nachziehen", "log"])
     p.add_argument("--index", type=int)
     p.add_argument("--reply")
     p.add_argument("--status", choices=["platziert", "ausgefuehrt", "fehlgeschlagen", "storniert"])
@@ -222,6 +238,7 @@ def main(argv=None):
     p.add_argument("--side", choices=["buy", "sell"])
     p.add_argument("--stueck", type=int)
     p.add_argument("--kurs", type=float)
+    p.add_argument("--stop", type=float, help="nachziehen: neuer Stop in EUR (Standard: Einstand inkl. Gebuehren)")
     p.add_argument("--handelsplatz")
     p.add_argument("--art", default="aktie", choices=["aktie", "etf", "sonstige"])
     p.add_argument("--now")
@@ -289,7 +306,8 @@ def main(argv=None):
                       status=status, order_id=a.order_id or ("PAPIER" if a.cmd == "papier" else None),
                       max_verlust_eur=o.get("max_verlust_eur"))
             if status == "ausgefuehrt" and qty and price:
-                fee, res, _ = apply_fill(d, cfg, o["symbol"], o["side"], qty, price, o["handelsplatz"], now, a.art)
+                fee, res, _ = apply_fill(d, cfg, o["symbol"], o["side"], qty, price, o["handelsplatz"], now, a.art,
+                                         risiko=o.get("max_verlust_eur") if o["side"] == "buy" else None)
                 rec.update(ausgefuehrt_stueck=qty, ausgefuehrt_kurs=price, gebuehr_eur=fee)
                 if res is not None:
                     log(state, now, symbol=o["symbol"], side="sell", status="geschlossen", ergebnis_eur=res)
@@ -313,7 +331,7 @@ def main(argv=None):
                 "Kauf" if a.side == "buy" else "Verkauf", a.stueck, sym, B.eur(a.kurs), B.eur(fee),
                 "" if res is None else ", Ergebnis %s nach Gebuehren, vor Steuern" % B.eur(res)))
             return 0
-        if a.cmd in ("stop", "flatten"):
+        if a.cmd in ("stop", "flatten", "nachziehen"):
             if not a.symbol:
                 raise B.BoersenFehler("--symbol angeben")
             sym = a.symbol.upper()
@@ -323,10 +341,47 @@ def main(argv=None):
                 raise B.BoersenFehler("Kein Bestand in %s" % sym)
             plan_order = next((o for o in orders if o["symbol"] == sym and o["side"] == "buy"), {})
             venue = a.handelsplatz or plan_order.get("handelsplatz") or B.venue_for(sym, cfg)
+            if a.cmd == "nachziehen":
+                qty = int(pos["stueck"])
+                if a.stop is not None:
+                    stop = round(a.stop, 2)
+                else:
+                    # Einstand: Kaufkurs plus Kauf- und Verkaufsgebuehr je Stueck, aufgerundet auf den Cent
+                    sell_fee = B.ordergebuehr(venue, qty * pos["einstand_eur"], cfg.get("preismodell"), cfg.get("gebuehren"))
+                    per = pos["einstand_eur"] + (pos.get("kaufgebuehren_eur", 0) + sell_fee) / qty
+                    stop = int(per * 100 + 0.999999) / 100.0
+                old = pos.get("stop_eur") or plan_order.get("stop_eur")
+                if old is not None and stop <= float(old):
+                    raise B.BoersenFehler("Neuer Stop %s liegt nicht ueber dem alten %s: nachziehen heisst nur nach oben"
+                                          % (B.eur(stop), B.eur(old)))
+                prices = B.read_json(os.path.join(d, "prices.json"), {}) or {}
+                q = B.frischer_kurs(prices, sym, now, float(cfg.get("kurs_max_alter_min", 15)))
+                if q and q.get("waehrung") == "EUR" and stop >= float(q.get("geld") or q["kurs"]):
+                    raise B.BoersenFehler("Neuer Stop %s liegt nicht unter dem Kurs %s: die Stop-Order wuerde sofort ausloesen"
+                                          % (B.eur(stop), B.eur(float(q.get("geld") or q["kurs"]))))
+                new = {"symbol": sym, "side": "sell", "stueck": qty, "ordertyp": "stop",
+                       "stop_preis_eur": stop, "limit_eur": None, "stop_eur": None, "handelsplatz": venue,
+                       "gueltig": "heute",
+                       "zweck": "Stop nachziehen (vorher den alten Stop-Loss bei Scalable mit cancel_order loeschen)"}
+                apath = os.path.join(d, "alerts.json")
+                alerts = B.read_json(apath, {}) or {}
+                for r in alerts.get("alarme", []):
+                    if r.get("symbol") == sym and r.get("typ") == "stop":
+                        r["wert"] = stop
+                if alerts:
+                    B.write_json(apath, alerts)
+                pos["stop_eur"] = stop
+                B.write_json(os.path.join(d, "portfolio.json"), pf)
+                B.write_json(os.path.join(d, "orders.json"), {"erstellt_von": "scalable-order", "orders": [new]})
+                print("Neues Ticket in trader/orders.json: %s (%s). Jetzt scalable-risiko, dann show."
+                      % (plain(new), new["zweck"]))
+                return 0
             if a.cmd == "stop":
-                stop = plan_order.get("stop_eur")
+                stop = pos.get("stop_eur") or plan_order.get("stop_eur")
                 if not stop:
                     raise B.BoersenFehler("Kein Stop im Kauf-Ticket fuer %s" % sym)
+                pos["stop_eur"] = stop
+                B.write_json(os.path.join(d, "portfolio.json"), pf)
                 new = {"symbol": sym, "side": "sell", "stueck": int(pos["stueck"]), "ordertyp": "stop",
                        "stop_preis_eur": stop, "limit_eur": None, "stop_eur": None, "handelsplatz": venue,
                        "gueltig": "heute", "zweck": "Stop-Loss"}

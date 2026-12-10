@@ -35,8 +35,12 @@ python3 "${CLAUDE_SKILL_DIR}/alarme.py" scalable                                
 | --- | --- |
 | ueber / unter | Kurs (Kurswaehrung) >= bzw. <= Wert |
 | stop / ziel | EUR-Kurs <= Stop bzw. >= Ziel (US-Titel mit eurusd umgerechnet) |
+| einstand | EUR-Kurs >= Einstieg + 1R (`einstand_bei_r` in der Config; 0 schaltet ab) |
 | zeit | Uhrzeit (Berlin) erreicht, nur an Handelstagen |
+| verfall | Ende des Einstiegsfensters (`nicht_nach`) erreicht |
 | glatt | Glattstellzeit des Titels erreicht (US-Titel in New Yorker Zeit) |
+
+`add --from-plan` legt stop, ziel, einstand, verfall und glatt an.
 
 Kursalarme klingeln einmal; Zeitalarme einmal pro Handelstag.
 
@@ -46,8 +50,14 @@ Kursalarme klingeln einmal; Zeitalarme einmal pro Handelstag.
   `scalable-order flatten`, scalable-risiko, "ja", verkaufen.
 - **STOP**: in Scalable pruefen, ob die Stop-Order ausgefuehrt wurde
   (`list_portfolio_transactions`), dann `scalable-order fill` buchen.
-- **GLATTSTELLEN**: wie ZIEL, egal wo der Kurs steht. Ein Day-Trade geht nicht
-  ueber Nacht.
+- **+1R (einstand)**: Scalable kennt keinen Trailing-Stop. Darum den Stop von Hand
+  auf Einstand ziehen: alte Stop-Order mit `cancel_order` loeschen, dann
+  `scalable-order nachziehen --symbol X`, scalable-risiko, "ja", neue Stop-Order.
+  Der Stop-Alarm wandert dabei mit.
+- **EINSTIEGSFENSTER vorbei (verfall)**: eine noch nicht ausgefuehrte Kauf-Order mit
+  `cancel_order` loeschen. Limit-Orders gelten bei Scalable sonst bis zu 360 Tage.
+- **GLATTSTELLEN**: wie ZIEL, egal wo der Kurs steht, und vorher alle offenen Orders
+  des Titels loeschen. Ein Day-Trade geht nicht ueber Nacht.
 
 ## Doppelt halten: lokal und bei Scalable
 
@@ -58,9 +68,12 @@ anlegen (Zugriffsstufe "Eingeschraenkte Aenderungen" genuegt); die Vorlage liefe
 
 ## Kurse
 
-`check` holt Kurse bei Yahoo (inoffiziell, kann verzoegert sein) und schreibt sie
-nach `trader/prices.json`. Mit `--offline DATEI` liest es Kurse im Format
-`{"kurse": {"SAP.DE": {"kurs": 101.2, "zeit_utc": "2026-12-07T10:00:00Z"}}}`, zum
-Beispiel aus Scalables `get_security_quote`.
+Erste Quelle ist Scalable: Claude holt mit `get_security_quote` Kurs, Geld und Brief
+und schreibt sie nach `trader/prices.json`:
+`{"kurse": {"SAP.DE": {"kurs": 101.2, "geld": 101.15, "brief": 101.25, "waehrung": "EUR", "zeit_utc": "2026-12-07T10:00:00Z"}}}`.
+Ist ein Eintrag juenger als `kurs_max_alter_min` (15), nimmt `check` ihn. Sonst holt es
+Yahoo (inoffiziell, kann verzoegert sein) und ergaenzt `trader/prices.json` mit
+`"quelle": "yahoo"`. Mit `"quelle": "scalable"` in der Config gibt es keinen
+Yahoo-Ersatz, mit `"yahoo"` nur Yahoo. `--offline DATEI` liest Kurse im selben Format.
 
 Eine Order gibt es nur nach scalable-risiko PASS und deinem "ja" in scalable-order.

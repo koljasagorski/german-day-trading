@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 UA = "Mozilla/5.0 (compatible; scalable-day-trader/%s)" % VERSION
 YAHOO_HOSTS = ("https://query2.finance.yahoo.com", "https://query1.finance.yahoo.com")
 PAUSE = 0.3
@@ -399,6 +399,9 @@ DEFAULT_CONFIG = {
     "kirchensteuer": 0,
     "sparerpauschbetrag_eur": 1000,
     "freistellungsauftrag_eur": 1000,
+    "quelle": "auto",
+    "max_spread_anteil_pct": 25,
+    "kurs_max_alter_min": 15,
 }
 
 
@@ -541,6 +544,70 @@ def load_bars(symbol, offline=None, rng="5d", interval="5m", getter=None):
     return parse_bars(fetch_chart(symbol, rng, interval, getter), symbol)
 
 
+QUELLEN = ("auto", "scalable", "yahoo")
+SCALABLE_HOLEN = ("Ist Scalables Connector verbunden: Kerzen mit get_security_chart holen und als "
+                  "{\"symbol\": \"%s\", \"bars\": [[ts_utc, open, high, low, close, volume], ...]} nach %s speichern.")
+
+
+def kerzen_datei(symbol, trader_dir="trader", interval="5m"):
+    """Wo Claude die Kerzen aus Scalables get_security_chart ablegt:
+    trader/kurse/SYMBOL.json (5 Minuten) bzw. trader/kurse/tag/SYMBOL.json (Tageskerzen)."""
+    sub = ["kurse"] + (["tag"] if interval == "1d" else [])
+    return os.path.join(trader_dir, *(sub + [symbol + ".json"]))
+
+
+def kerzen(symbol, cfg, offline=None, trader_dir="trader", rng="5d", interval="5m", getter=None):
+    """Kerzen aus der besten Quelle.
+
+    --offline gewinnt immer. Sonst entscheidet "quelle" in der Config:
+      auto      frische Datei aus Scalables get_security_chart, sonst Yahoo (Standard)
+      scalable  nur Scalable; fehlt die Datei oder ist sie veraltet, Fehler mit Anleitung
+      yahoo     nur Yahoo (inoffiziell, kann verzoegert sein oder gesperrt)
+    Frisch heisst: Datei juenger als kurs_max_alter_min (Tageskerzen: 12 Stunden)."""
+    if offline:
+        return load_bars(symbol, offline, rng, interval, getter)
+    q = str((cfg or {}).get("quelle") or "auto").lower()
+    if q not in QUELLEN:
+        raise BoersenFehler("quelle %r unbekannt (%s)" % (q, ", ".join(QUELLEN)))
+    path = kerzen_datei(symbol, trader_dir, interval)
+    max_age = 12 * 60 if interval == "1d" else float((cfg or {}).get("kurs_max_alter_min", 15))
+    if q != "yahoo" and os.path.exists(path):
+        age = (time.time() - os.path.getmtime(path)) / 60.0
+        if age <= max_age:
+            return parse_bars(read_json(path, required=True), symbol)
+        if q == "scalable":
+            raise BoersenFehler("%s ist %d Minuten alt (Grenze %d). " % (path, age, max_age)
+                                + SCALABLE_HOLEN % (symbol, path))
+    if q == "scalable":
+        raise BoersenFehler("Keine Kerzen fuer %s (quelle: scalable). " % symbol + SCALABLE_HOLEN % (symbol, path))
+    return load_bars(symbol, None, rng, interval, getter)
+
+
+def spread(quote):
+    """Spread in Prozent der Mitte aus {"geld": .., "brief": ..}, sonst None."""
+    try:
+        g, b = float(quote["geld"]), float(quote["brief"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if g <= 0 or b < g:
+        return None
+    return (b - g) / ((b + g) / 2.0)
+
+
+def frischer_kurs(prices, symbol, now, max_min=15):
+    """Kurs-Eintrag aus trader/prices.json, wenn er nicht aelter als max_min Minuten ist."""
+    q = ((prices or {}).get("kurse") or {}).get(symbol)
+    if not q or not q.get("zeit_utc"):
+        return None
+    try:
+        t = _ts(q["zeit_utc"])
+    except ValueError:
+        return None
+    if now - t > TD(minutes=max_min) or t > now + TD(minutes=1):
+        return None
+    return q
+
+
 def complete_bars(bars, now, minutes=5):
     """Nur Kerzen auf dem Raster, die zum Zeitpunkt now abgeschlossen sind."""
     step = TD(minutes=minutes)
@@ -592,7 +659,7 @@ def ensure_trader_dir(base="trader"):
 
 # ------------------------------------------------------------------ Orders
 
-ORDER_KEYS = ("symbol", "side", "stueck", "ordertyp", "limit_eur", "stop_eur", "handelsplatz")
+ORDER_KEYS = ("symbol", "side", "stueck", "ordertyp", "limit_eur", "stop_eur", "stop_preis_eur", "handelsplatz")
 
 
 def fingerprint(order):
