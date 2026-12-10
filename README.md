@@ -1,0 +1,284 @@
+<div align="center">
+
+# Scalable Day-Trader
+
+**10 Claude-Skills fürs Daytrading aus Deutschland, gebaut für Scalable Capital.**
+
+Charts scannen, News lesen, den Einstieg abpassen, den Ausstieg vorher festlegen,
+den Trade 10.000-mal simulieren, in Euro inklusive Gebühren und Abgeltungsteuer
+rechnen und die Order über Scalables offiziellen MCP-Connector schicken.
+**Nie ohne dein Ja.**
+
+![Xetra](https://img.shields.io/badge/Xetra-09%3A00--17%3A30-1f6feb)
+![gettex](https://img.shields.io/badge/gettex-07%3A30--23%3A00-1f6feb)
+![EIX](https://img.shields.io/badge/EIX-07%3A30--23%3A00-1f6feb)
+![Währung](https://img.shields.io/badge/W%C3%A4hrung-EUR-2ea043)
+![Python](https://img.shields.io/badge/Python-3.8%2B%2C%20nur%20Standardbibliothek-3776ab)
+![Tests](https://img.shields.io/badge/Tests-offline-2ea043)
+![Lizenz](https://img.shields.io/badge/Lizenz-MIT-lightgrey)
+
+</div>
+
+> **Keine Anlageberatung.** Das ist Software, die öffentliche Daten liest und rechnet.
+> Die meisten Daytrader verlieren Geld. Papiermodus ist Standard.
+
+---
+
+## Warum es das gibt
+
+[day-trader-skill](https://github.com/jakeschincariol/day-trader-skill) von Jake
+Schincariol ist ein großartiges Skill-Paket, aber durch und durch amerikanisch:
+New Yorker Zeit, NYSE-Kalender, Dollar, Alpaca als Broker, Pattern-Day-Trader-Regel,
+Wash Sales, SEC-Filings und Kongress-Trades.
+
+Seit August 2026 öffnet **Scalable Capital** sein Depot per **MCP** für KI-Assistenten.
+Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
+
+| | Original (USA) | **Scalable Day-Trader** |
+| --- | --- | --- |
+| Broker | Alpaca, Paper-Konto | **Scalable Capital** per offiziellem MCP, lokaler Papiermodus |
+| Handelsplätze | NYSE, Nasdaq | **Xetra, gettex, European Investor Exchange (EIX)** |
+| Uhr | Eastern Time | **Berliner Zeit**, US-Titel sauber nach New Yorker Session, auch in den Wochen der versetzten Zeitumstellung |
+| Kalender | NYSE-Feiertage | **Xetra-Feiertage** + NYSE, Jahresschlussbörse am 30.12. |
+| Währung | USD | **EUR**, US-Kurse mit EUR/USD umgerechnet |
+| Kosten | keine | **Scalable-Gebühren** je Handelsplatz und Preismodell (FREE / PRIME+) in jeder Rechnung |
+| Ordertypen | Bracket mit Stop und Ziel | Scalable kennt **kein OCO**: Stop-Loss als Order, Ziel und Glattstellen als Alarm |
+| Steuern | Short-term gains, Wash Sales | **Abgeltungsteuer + Soli + KiSt**, Aktienverlusttopf, Teilfreistellung, Sparerpauschbetrag |
+| News | Yahoo + SEC 8-K | Yahoo (DE/EN) + Scalables `get_security_news`, Tags für **Ad-hoc**, Gewinnwarnung, Kapitalmaßnahme |
+| Regeln | PDT-Guard | entfällt, dafür Gebührenanteil-Grenze und Netto-Chance:Risiko |
+
+## Die zehn Skills
+
+| Befehl | Rolle | Was er tut |
+| --- | --- | --- |
+| `/scalable-scanner` | Chart-Scanner | Tages-Setups vor 09:00 Uhr, Opening-Range-Breakouts ab Xetra- bzw. NYSE-Eröffnung |
+| `/scalable-news` | News-Monitor | Schlagzeilen je Titel, markiert Ad-hoc, Zahlen, Prognose, Übernahme, Rating |
+| `/scalable-entry` | Einstiegs-Timer | Wartet Kerze für Kerze auf den ersten Schluss über dem Range-Hoch |
+| `/scalable-exit` | Ausstiegsplaner | Stop, Ziel (2R), Glattstellzeit, Umsetzung ohne OCO |
+| `/scalable-zeitmaschine` | Zeitmaschine | 10.000 Simulationen des restlichen Tages + dieselbe Regel an jedem der letzten 60 Tage |
+| `/scalable-budget` | Budget-Manager | Stückzahl in Euro aus Max-Verlust **inklusive Gebühren**, netto am Ziel nach Steuer |
+| `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Duplikate, Cash |
+| `/scalable-order` | Order-Ausführung | Klartext-Ticket, wörtlich geprüftes **„ja“**, Ablauf über Scalables MCP |
+| `/scalable-alarme` | Kursalarme | Stop, Ziel, Glattstellen, Uhrzeiten; Vorlage für Scalables Preisalarme |
+| `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
+
+## So läuft ein Handelstag
+
+```mermaid
+flowchart LR
+    A[scanner] --> B[news]
+    B --> C[entry]
+    C --> D[exit]
+    D --> E[zeitmaschine]
+    E --> F[budget]
+    F --> G[risiko]
+    G -->|PASS| H[order]
+    G -->|BLOCK| X[Stopp]
+    H -->|dein ja| S[(Scalable MCP)]
+    S --> I[alarme]
+    I --> H
+    H --> T[steuer]
+```
+
+Alles landet in einem Ordner `trader/` in deinem Projekt, und jeder Skill liest,
+was der vorige geschrieben hat.
+
+### Ein Beispiel (Testdaten, Montag 7. Dezember 2026)
+
+Die Zahlen stammen aus den Offline-Tests dieses Repos, nicht aus echten Kursen.
+
+1. **09:40 Uhr, `/scalable-scanner orb`**: SAP.DE hat seine Opening Range
+   (09:00 bis 09:15 Uhr, 99,00 bis 100,50 EUR) nach oben verlassen. Die 09:20-Kerze
+   schließt um 09:25 Uhr bei 100,80.
+2. **`/scalable-news`**: „SAP hebt Prognose an“ (07:45 Uhr) und ein höheres
+   Kursziel. Stark markiert: Heute ist kein normaler Tag.
+3. **`/scalable-entry`**: AUSGELÖST um 09:25 Uhr, Einstieg 100,80.
+4. **`/scalable-exit`**: Stop an der Range-Mitte 99,75 (1,05 je Stück),
+   Ziel 2R = 102,90, glattstellen bis 17:20 Uhr.
+5. **`/scalable-zeitmaschine`**: 10.000 Durchläufe aus 39 vergangenen Sitzungen,
+   dazu die Historie der Regel. Urteil inklusive aller Grenzen der Methode.
+6. **`/scalable-budget`**: 50 EUR Max-Verlust, Xetra, FREE. Limit 101,00
+   (0,2 % Puffer), **36 Stück**, Volumen 3.636 EUR, Gebühren 3,98 EUR,
+   **Max-Verlust am Stop 48,98 EUR**, am Ziel **netto 47,43 EUR nach Steuer**.
+7. **`/scalable-risiko`**: PASS. Wird dieselbe Order später noch einmal vorgelegt, ist sie ein Duplikat.
+8. **`/scalable-order`**: Ticket im Klartext. „ja, 31 Stück“ wird abgelehnt
+   (die Order lautet auf 36), „ja“ wird protokolliert. Dann `preview_buy_order`,
+   Kosten und Basisinformationsblatt zeigen, `submit_buy_order`.
+   Danach das Stop-Loss-Ticket bei 99,75, wieder mit eigenem Ja.
+9. **`/scalable-alarme`**: Ziel 102,90 klingelt um 11:00 Uhr. Stop löschen,
+   verkaufen: **+69,82 EUR nach Gebühren**.
+10. **`/scalable-steuer`**: Liegt noch Freistellungsauftrag frei, bleiben die
+    69,82 EUR. Ist er verbraucht, bleiben von 100 EUR Gewinn 73,63 EUR.
+
+## Installation
+
+In Claude einfügen:
+
+```
+https://github.com/koljasagorski/german-day-trading
+
+install skill
+```
+
+Oder als Plugin in Claude Code:
+
+```
+/plugin marketplace add koljasagorski/german-day-trading
+/plugin install scalable-day-trader@german-day-trading
+```
+
+Oder kopieren (den Ordner `_gemeinsam` mitnehmen, alle Skripte nutzen ihn):
+
+```bash
+git clone https://github.com/koljasagorski/german-day-trading.git
+cp -r german-day-trading/scalable-* german-day-trading/_gemeinsam ~/.claude/skills/
+```
+
+Dann einmal die Konfiguration anlegen und anpassen:
+
+```bash
+mkdir -p trader && cp ~/.claude/skills/scalable-budget/config.example.json trader/config.json
+```
+
+Python 3.8 oder neuer, nichts zu installieren.
+
+## Scalable Capital verbinden
+
+Scalable nennt die Funktion **Agentic Investing** (seit 25. August 2026).
+
+1. Im Scalable-**Web** unter *Profil › Sicherheit › Agentic Investing* aktivieren
+   und in der App bestätigen.
+2. Zugriffsstufe wählen. Zum Start **„Nur lesen“**: Kurse, Charts, News, Depot.
+   **„Vollzugriff“** erst, wenn du nach Wochen im Papiermodus live gehen willst.
+3. In Claude: *Anpassen › Konnektoren › eigenen Konnektor hinzufügen*, Adresse laut
+   Scalable-Anleitung (derzeit `https://mcp.scalable.capital/mcp`). Login und 2FA
+   laufen auf Scalables Seite. **Passwort und Codes gehören nie in den Chat.**
+4. Tool-Berechtigungen: `submit_buy_order`, `submit_sell_order`, `cancel_order` auf
+   **„Genehmigung erforderlich“**, Sparplan-Tools auf **„Blockiert“**.
+
+Die Skills nutzen diese Scalable-Tools: `search_securities`, `get_security_quote`,
+`get_security_chart`, `get_security_news`, `get_portfolio_overview`,
+`list_portfolio_transactions`, `create_price_alert`,
+`preview_buy_order` / `submit_buy_order`, `preview_sell_order` / `submit_sell_order`,
+`cancel_order`. Die Python-Skripte selbst sprechen nie mit Scalable. Das tut nur
+Claude, nach deinem Ja.
+
+## Handelsplätze, Zeiten und Kosten
+
+Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
+1.9.2026 teurer). Eigene Werte in `trader/config.json` unter `"gebuehren"` überschreiben.
+
+| Handelsplatz | Handelszeit bei Scalable | FREE | PRIME+ (4,99 EUR/Monat) |
+| --- | --- | --- | --- |
+| **Xetra** | 09:00–17:30 | 1,99 EUR | 1,99 EUR |
+| **gettex** | 07:30–23:00 | 1,99 EUR | 1,99 EUR |
+| **EIX** | 07:30–23:00 (teils ab 06:00) | 0,99 EUR | 0 EUR ab 250 EUR, sonst 0,99 EUR |
+
+- **Deutsche Titel** (`SAP.DE`, `RHM.DE`): Referenz ist die Xetra-Session. Einstieg
+  09:15–16:30 Uhr, glatt bis 17:20 Uhr (vor der Schlussauktion).
+- **US-Titel** (`AAPL`, `NVDA`): Bei Scalable in Euro über gettex oder EIX, nicht über
+  Xetra. Referenz ist die NYSE-Session (09:30–16:00 New York, meist 15:30–22:00 Uhr
+  Berlin). Fenster in New Yorker Zeit, damit es auch im März und Oktober passt.
+- **Ordertypen**: Market (Kauf mit 4 %-Schutzlimit), Limit, Stop, Stop-Limit.
+  Kein OCO, kein Trailing-Stop. Ganze Stücke im Orderhandel.
+- **Kein Demokonto** bei Scalable: Der Papiermodus simuliert Ausführungen lokal.
+
+## Steuern in 30 Sekunden
+
+- 25 % Abgeltungsteuer + 5,5 % Soli = **26,375 %**, mit Kirchensteuer rund 27,8 bis 28 %.
+- Haltedauer egal. Keine Wash-Sale-Regel.
+- **Aktienverluste** nur gegen Aktiengewinne (Aktienverlusttopf).
+- **Sparerpauschbetrag** 1.000 EUR (2.000 EUR zusammen) per Freistellungsauftrag.
+- **Scalable führt die Steuer selbst ab**. Die Anlage KAP brauchst du nur in Sonderfällen.
+
+`/scalable-steuer` rechnet das aus deinem Trade-Journal. Schätzung, keine Steuerberatung.
+
+## Sicherheit: drei Tore vor jeder Order
+
+1. **`/scalable-risiko` PASS** für genau diese Order (Fingerabdruck), heute.
+2. **Dein ausdrückliches „ja“** im Chat. „ok“, „passt“, „ja, aber…“, „ja alle“ oder
+   eine falsche Stückzahl zählen nicht. Ein Ja gilt für eine Order.
+3. **Scalables eigene Bestätigung** nach der Vorschau mit Kosten und
+   Basisinformationsblatt, plus Claudes „Einmal erlauben“-Karte.
+
+Dazu: Papiermodus als Standard, kein Leerverkauf, keine Hebel, keine Derivate, kein
+Krypto. Raus geht immer: Ein Verkauf aus dem Bestand wird nie durch Tageslimits blockiert.
+
+## Die Werkzeuge
+
+Reines Python aus der Standardbibliothek. Alle Zeiten in Berliner Zeit, `--now` pinnt die Uhr.
+
+```bash
+python3 scalable-scanner/scan.py universum                 # Standard-Universum -> trader/universum.txt
+python3 scalable-scanner/scan.py daily                     # Tages-Setups -> trader/watchlist.json
+python3 scalable-scanner/scan.py orb                       # Opening-Range-Breakouts bis jetzt
+python3 scalable-news/news.py --tickers SAP.DE,RHM.DE      # Schlagzeilen mit Tags
+python3 scalable-entry/entry.py check SAP.DE               # warten / ausgelöst / abgelaufen
+python3 scalable-exit/exit.py plan --write                 # -> trader/plan.json
+python3 scalable-zeitmaschine/zeitmaschine.py run          # 10.000 Simulationen + Historie
+python3 scalable-budget/size.py --write                    # -> trader/orders.json
+python3 scalable-risiko/check.py                           # PASS / BLOCK
+python3 scalable-order/ticket.py show                      # Tickets, BEREIT oder nicht
+python3 scalable-alarme/alarme.py add --from-plan          # Stop, Ziel, Glattstellen
+python3 scalable-steuer/steuer.py                          # Jahr nach Abgeltungsteuer
+```
+
+Kursdaten kommen von Yahoo Finance (inoffiziell, kann verzögert sein). Jedes Skript
+nimmt mit `--offline` auch Kerzen im Format
+`{"symbol": "SAP.DE", "bars": [[unix_ts, open, high, low, close, volume], ...]}`,
+zum Beispiel aus Scalables `get_security_chart`.
+
+## Tests
+
+```bash
+cd tests && python3 -m unittest -v
+```
+
+Die Tests laufen offline auf synthetischen, reproduzierbaren Kerzen (`tests/_load.py`)
+und prüfen Uhr und Zeitumstellung, Feiertage, Gebühren, Steuerformeln, die
+Ja-Prüfung und den ganzen Ablauf vom Scan bis zum Steuer-Journal.
+
+## Dateien
+
+```
+_gemeinsam/            boerse.py: Uhr, Kalender, Handelsplätze, Gebühren, Steuersatz, Kursdaten
+scalable-scanner/      SKILL.md, scan.py, universum.txt
+scalable-news/         SKILL.md, news.py
+scalable-entry/        SKILL.md, entry.py
+scalable-exit/         SKILL.md, exit.py
+scalable-zeitmaschine/ SKILL.md, zeitmaschine.py
+scalable-budget/       SKILL.md, size.py, config.example.json
+scalable-risiko/       SKILL.md, check.py
+scalable-order/        SKILL.md, ticket.py
+scalable-alarme/       SKILL.md, alarme.py
+scalable-steuer/       SKILL.md, steuer.py
+tests/                 unittest, synthetische Daten
+```
+
+## Kleingedrucktes
+
+**Keine Anlage- und keine Steuerberatung.** Die Software kennt deine Lage nicht und
+sieht nicht in die Zukunft. Die meisten Daytrader verlieren Geld. Entscheide selbst
+und frag im Zweifel eine zugelassene Fachperson.
+
+**Die Zeitmaschine ist eine Simulation, keine Prognose.** Sie kennt nur die letzten
+60 Tage dieses Titels, keine Ad-hoc-Meldung und keine Handelsaussetzung.
+
+**Ein Stop ist ein Plan, keine Garantie.** Über Kurslücken füllt er schlechter.
+
+**Konditionen ändern sich.** Gebühren, Handelszeiten und Feiertage sind Stand
+Dezember 2026 und für 2026 und 2027 hinterlegt. Vor dem Livebetrieb in der
+Scalable-App prüfen.
+
+**Keine Verbindung zu Scalable Capital.** Dieses Projekt ist unabhängig und nicht von
+Scalable Capital erstellt, geprüft oder unterstützt. Es nutzt nur die MCP-Schnittstelle,
+die Scalable seinen Kunden anbietet.
+
+## Danke
+
+Idee, Ablauf und viele Regeln stammen aus
+[day-trader-skill](https://github.com/jakeschincariol/day-trader-skill) von
+[Jake Schincariol](https://opusjake.ai) (MIT). Dieses Paket ist eine eigenständige
+Neuentwicklung für Deutschland und Scalable Capital.
+
+MIT-Lizenz, siehe [LICENSE](LICENSE).

@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Risiko-Manager: prueft jede Order gegen deine Grenzen, bevor sie zu Scalable darf.
+
+    python3 check.py                      # trader/orders.json -> PASS/BLOCK, schreibt trader/state/risk.json
+    python3 check.py --json
+    python3 check.py --no-write
+    python3 check.py --now "2026-12-07 09:40"
+
+Einstieg (Kauf) wird blockiert, wenn:
+  - Symbol gesperrt, Stueckzahl/Limit/Handelsplatz fehlerhaft
+  - der Handelsplatz jetzt nicht handelt (Feiertag, Uhrzeit, US-Titel auf Xetra)
+  - ausserhalb des Einstiegsfensters (config: einstieg_de / einstieg_us)
+  - kein Stop unter dem Limit (stop_pflicht)
+  - Verlust am Stop inkl. Gebuehren > max_verlust_pro_trade_eur (gemessen vom Limit)
+  - Chance:Risiko netto (nach Gebuehren) < min_chance_risiko
+  - heutiger Verlust + offenes Risiko + dieses Risiko > max_tagesverlust_eur
+  - Trades heute >= max_trades_pro_tag, Orders heute >= max_orders_pro_tag
+  - Volumen > max_order_eur, > Cash minus Puffer oder > max_position_pct
+  - dieselbe Order (Fingerabdruck) wurde heute schon platziert
+Warnungen: Gebuehrenanteil hoch, Volumen unter min_order_eur, US-Kurs aus
+Umrechnung, ausserhalb der Referenz-Session (breiter Spread).
+
+Ausstieg (Verkauf) wird nie durch Tageslimits blockiert. Blockiert wird nur
+ein Leerverkauf (mehr verkaufen als im Bestand) oder ein Formfehler.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_gemeinsam"))
+import boerse as B  # noqa: E402
+
+
+def held(portfolio, symbol):
+    return float(((portfolio or {}).get("bestand") or {}).get(symbol, {}).get("stueck", 0))
+
+
+def day_stats(state, day):
+    recs = B.today_records(state, day)
+    placed = [r for r in recs if r.get("status") in ("platziert", "ausgefuehrt") and r.get("side") == "buy"]
+    realized = sum(r.get("ergebnis_eur", 0) for r in recs if r.get("status") == "geschlossen")
+    open_risk = sum(r.get("max_verlust_eur", 0) for r in placed if not r.get("geschlossen"))
+    orders = [r for r in recs if r.get("status") in ("platziert", "ausgefuehrt")]
+    fps = {r.get("fingerprint") for r in orders}
+    return {"trades": len(placed), "orders": len(orders), "realisiert": realized,
+            "offenes_risiko": open_risk, "fingerprints": fps}
+
+
+def check_order(o, cfg, portfolio, stats, now):
+    block, warn = [], []
+    sym = str(o.get("symbol", "")).upper()
+    side = o.get("side")
+    qty = o.get("stueck")
+    venue = o.get("handelsplatz")
+    if side not in ("buy", "sell"):
+        block.append("side muss buy oder sell sein")
+    if not isinstance(qty, int) or qty <= 0:
+        block.append("stueck muss eine ganze Zahl > 0 sein (Scalable: ganze Stuecke im Orderhandel)")
+    if venue not in B.HANDELSPLAETZE:
+        block.append("Handelsplatz %r unbekannt (xetra, gettex, eix)" % venue)
+    if o.get("ordertyp") not in ("market", "limit", "stop", "stop_limit"):
+        block.append("Ordertyp %r gibt es bei Scalable nicht (market, limit, stop, stop_limit)" % o.get("ordertyp"))
+    if block:
+        return block, warn
+    if side == "sell":
+        if qty > held(portfolio, sym) + 1e-9:
+            block.append("Verkauf von %d Stueck, im Bestand %s: Leerverkauf gibt es hier nicht" % (qty, B.zahl(held(portfolio, sym), 0)))
+        ok, why = B.handelbar(sym, venue, now)
+        if not ok:
+            warn.append(why)
+        return block, warn
+    ref = B.referenz(sym)
+    if sym in [s.upper() for s in cfg.get("gesperrt", [])]:
+        block.append("%s steht auf der Sperrliste" % sym)
+    ok, why = B.handelbar(sym, venue, now)
+    if not ok:
+        block.append(why)
+    day = B.session_day(now, ref)
+    win = B.fenster(sym, cfg)
+    try:
+        sess = B.session(day, ref)
+    except B.BoersenFehler as e:
+        sess = None
+        block.append(str(e))
+    if sess:
+        start, end = B.zeit_utc(sym, day, win["nicht_vor"]), B.zeit_utc(sym, day, win["nicht_nach"])
+        if not (start <= now <= end):
+            block.append("Ausserhalb des Einstiegsfensters %s-%s Uhr" % (B.fmt_berlin(start), B.fmt_berlin(end)))
+    elif not block:
+        block.append("Heute keine Referenz-Session fuer %s" % sym)
+    limit = o.get("limit_eur") or o.get("einstieg_eur")
+    stop = o.get("stop_eur")
+    if not limit:
+        block.append("Kein Limit/Einstieg in EUR: Verlust am Stop nicht messbar")
+        return block, warn
+    volume = qty * float(limit)
+    fees = B.roundtrip_gebuehr(venue, volume, cfg)
+    if stop is None or float(stop) >= float(limit):
+        if cfg.get("stop_pflicht", True):
+            block.append("Kein Stop unter dem Limit (stop_pflicht)")
+        loss = None
+    else:
+        loss = qty * (float(limit) - float(stop)) + fees
+        if loss > cfg["max_verlust_pro_trade_eur"] + 0.005:
+            block.append("Verlust am Stop %s (inkl. %s Gebuehren) ueber max_verlust_pro_trade_eur %s"
+                         % (B.eur(loss), B.eur(fees), B.eur(cfg["max_verlust_pro_trade_eur"])))
+        ziel = o.get("ziel_eur")
+        if ziel:
+            rr = (qty * (float(ziel) - float(limit)) - fees) / loss
+            if rr + 1e-9 < cfg["min_chance_risiko"]:
+                block.append("Chance:Risiko netto %s unter %s" % (B.zahl(rr), B.zahl(cfg["min_chance_risiko"])))
+        day_loss = -min(0.0, stats["realisiert"]) + stats["offenes_risiko"] + loss
+        if day_loss > cfg["max_tagesverlust_eur"] + 0.005:
+            block.append("Tagesrisiko %s (Verlust heute %s + offenes Risiko %s + dieses %s) ueber %s"
+                         % (B.eur(day_loss), B.eur(-min(0.0, stats["realisiert"])), B.eur(stats["offenes_risiko"]),
+                            B.eur(loss), B.eur(cfg["max_tagesverlust_eur"])))
+        share = fees / loss * 100
+        if share > cfg["max_gebuehren_anteil_pct"]:
+            warn.append("Gebuehren %s = %s %% des Verlusts am Stop" % (B.eur(fees), B.zahl(share, 0)))
+    if stats["trades"] >= cfg["max_trades_pro_tag"]:
+        block.append("Schon %d Trades heute (max_trades_pro_tag %d)" % (stats["trades"], cfg["max_trades_pro_tag"]))
+    if stats["orders"] >= cfg["max_orders_pro_tag"]:
+        block.append("Schon %d Orders heute (max_orders_pro_tag)" % stats["orders"])
+    if B.fingerprint(o) in stats["fingerprints"]:
+        block.append("Diese Order wurde heute schon platziert (Duplikat)")
+    cash = float((portfolio or {}).get("cash_eur", cfg["budget_eur"]))
+    if volume + fees / 2 > cash * (1 - cfg["cash_puffer_pct"] / 100.0) + 0.005:
+        block.append("Volumen %s ueber Cash %s minus %s %% Puffer" % (B.eur(volume), B.eur(cash), cfg["cash_puffer_pct"]))
+    if volume > cfg["max_order_eur"] + 0.005:
+        block.append("Volumen %s ueber max_order_eur %s" % (B.eur(volume), B.eur(cfg["max_order_eur"])))
+    if volume > cfg["budget_eur"] * cfg["max_position_pct"] / 100.0 + 0.005:
+        block.append("Position %s ueber %s %% des Budgets" % (B.eur(volume), cfg["max_position_pct"]))
+    if volume < cfg.get("min_order_eur", 0):
+        warn.append("Volumen %s unter min_order_eur" % B.eur(volume))
+    if B.waehrung(sym) == "USD":
+        warn.append("US-Titel: EUR-Preise aus Umrechnung, vor der Order mit Scalables Kurs abgleichen")
+    if sess and not (sess[0] <= now < sess[1]):
+        warn.append("Ausserhalb der Referenz-Session: Spreads an gettex/EIX sind dann breiter")
+    if str(cfg.get("modus")) != "live":
+        warn.append("Papiermodus: scalable-order bucht nur simuliert")
+    return block, warn
+
+
+def run(orders, cfg, portfolio, state, now):
+    day = B.berlin_day(now).isoformat()
+    stats = day_stats(state, day)
+    out = []
+    for o in orders:
+        block, warn = check_order(o, cfg, portfolio, stats, now)
+        v = "BLOCK" if block else "PASS"
+        out.append({"symbol": o.get("symbol"), "side": o.get("side"), "stueck": o.get("stueck"),
+                    "fingerprint": B.fingerprint(o), "urteil": v, "gruende": block, "warnungen": warn})
+        if v == "PASS" and o.get("side") == "buy":
+            stats["trades"] += 1
+            stats["orders"] += 1
+            lim, st = o.get("limit_eur"), o.get("stop_eur")
+            if lim and st:
+                stats["offenes_risiko"] += o["stueck"] * (lim - st) + B.roundtrip_gebuehr(o["handelsplatz"], o["stueck"] * lim, cfg)
+    return {"erstellt_von": "scalable-risiko", "datum": day, "zeit": B.fmt_berlin(now, True), "urteile": out}
+
+
+def say(doc):
+    lines = []
+    for i, v in enumerate(doc["urteile"], 1):
+        lines.append("%d. %s %s %s %s: %s" % (i, v["urteil"], "KAUF" if v["side"] == "buy" else "VERKAUF",
+                                              v["stueck"], v["symbol"], "; ".join(v["gruende"]) or "alle Pruefungen bestanden"))
+        for w in v["warnungen"]:
+            lines.append("   Hinweis: " + w)
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Risiko-Manager")
+    p.add_argument("orders", nargs="?")
+    p.add_argument("--trader-dir", default="trader")
+    p.add_argument("--now")
+    p.add_argument("--no-write", action="store_true")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    d = a.trader_dir
+    try:
+        cfg = B.load_config(os.path.join(d, "config.json"))
+        orders = (B.read_json(a.orders or os.path.join(d, "orders.json"), required=True) or {}).get("orders", [])
+        if not orders:
+            raise B.BoersenFehler("Keine Orders in trader/orders.json")
+        now = B.parse_now(a.now)
+        doc = run(orders, cfg, B.read_json(os.path.join(d, "portfolio.json")),
+                  B.read_json(os.path.join(d, "state", "broker.json")), now)
+    except B.BoersenFehler as e:
+        print("Fehler: %s" % e, file=sys.stderr)
+        return 1
+    if not a.no_write:
+        B.write_json(os.path.join(d, "state", "risk.json"), doc)
+    print(json.dumps(doc, indent=2, ensure_ascii=False) if a.json else say(doc))
+    return 0 if all(v["urteil"] == "PASS" for v in doc["urteile"]) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
