@@ -74,6 +74,11 @@ und committet das Ergebnis dorthin zurueck. Kursdaten: Ist Scalables Connector i
 der Sitzung, legt Claude vorher die Kerzen mit `get_security_chart` in
 `trader/kurse/` ab; sonst Yahoo, was eine Umgebung mit Netzzugang braucht.
 
+Fehlen an einem Tag Kerzen einzelner Titel, bucht die Routine fuer diesen Tag
+nichts und versucht ihn beim naechsten Lauf erneut; `--trotz-luecken` bucht ihn
+ohne diese Titel. 5-Minuten-Kerzen gibt es online nur fuer rund einen Monat,
+aeltere Tage nur mit `--offline`.
+
 Exit-Codes: 0 gut (auch ohne Trade), 1 Fehler (z. B. keine Kursdaten),
 2 `"modus": "live"` in der Config, 3 Push fehlgeschlagen.
 

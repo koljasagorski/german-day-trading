@@ -60,8 +60,21 @@ class Routine(unittest.TestCase):
     def test_nachholen_seit_letztem_tag(self):
         os.makedirs(os.path.join(self.td, "routine"))
         R.markiere(self.td, datetime.date(2026, 12, 3))
+        R.markiere(self.td, datetime.date(2026, 12, 2))
         tage = R.offene_tage(B.parse_now("2026-12-08 18:00"), self.td)
         self.assertEqual(tage, [datetime.date(2026, 12, 4), datetime.date(2026, 12, 7), datetime.date(2026, 12, 8)])
+
+    def test_luecke_bucht_nichts_und_bleibt_offen(self):
+        args = ("tag", "--datum", "2026-12-07", "--symbols", "SAP.DE,FEHLT.DE", "--now", "2026-12-07 18:00")
+        self.assertEqual(self.run_cli(*args), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.td, "journal.json")))
+        self.assertIn(datetime.date(2026, 12, 7), R.offene_tage(B.parse_now("2026-12-08 12:00"), self.td))
+        self.assertEqual(self.run_cli(*(args + ("--trotz-luecken",))), 0)
+        self.assertEqual(len(self.journal()), 1)
+
+    def test_alter_tag_online_abgelehnt(self):
+        self.assertEqual(R.main(["tag", "--datum", "2026-10-01", "--now", "2026-12-07 18:00",
+                                 "--trader-dir", self.td]), 1)
 
     def test_feiertag(self):
         rep = R.spiele_tag(datetime.date(2026, 12, 25), B.load_config("/nicht/da"), None, [], self.td)

@@ -133,8 +133,10 @@ def ausfuehren(order, bars, t_signal, glatt_utc, schlupf):
                 zeit=last[0] + B.TD(minutes=5), kauf_zeit=k[0])
 
 
-def spiele_tag(day, cfg, bars_of, symbols, trader_dir):
-    """Ein Handelstag. Schreibt das Journal und gibt den Bericht als dict zurueck."""
+def spiele_tag(day, cfg, bars_of, symbols, trader_dir, trotz_luecken=False):
+    """Ein Handelstag. Schreibt das Journal und gibt den Bericht als dict zurueck.
+    Fehlen Kerzen einzelner Titel, bucht er nichts (unvollstaendig) und der Tag
+    bleibt offen fuer den naechsten Lauf, ausser trotz_luecken."""
     if not B.is_handelstag(day, "de"):
         return {"datum": day.isoformat(), "handelstag": False, "grund": B.feiertag(day, "de") or "Wochenende",
                 "trades": [], "abgelehnt": [], "fehler": []}
@@ -187,6 +189,9 @@ def spiele_tag(day, cfg, bars_of, symbols, trader_dir):
                        "_aus": f["zeit"], "_fp": B.fingerprint(order)})
     clean = [{k: v for k, v in x.items() if not k.startswith("_")} for x in trades]
     ergebnis = round(sum(x["ergebnis_eur"] for x in clean), 2)
+    if fehler and not trotz_luecken:
+        return {"datum": day.isoformat(), "handelstag": True, "unvollstaendig": True, "kandidaten": len(cands),
+                "universum": len(symbols), "trades": [], "abgelehnt": [], "fehler": fehler, "ergebnis_eur": 0.0}
     jpath = os.path.join(trader_dir, "journal.json")
     journal = B.read_json(jpath, {"trades": []}) or {"trades": []}
     journal.setdefault("trades", []).extend(clean)
@@ -208,15 +213,18 @@ def markiere(trader_dir, day):
 
 
 def offene_tage(now, trader_dir):
-    """Heute (erst nach Handelsschluss) und bis zu NACHHOLEN_TAGE verpasste
-    Xetra-Handelstage seit dem letzten gespielten Tag."""
+    """Heute (erst nach Handelsschluss) und die letzten NACHHOLEN_TAGE Xetra-
+    Handelstage, die noch nicht gebucht sind: verpasste und unvollstaendige.
+    Vor dem ersten gebuchten Tag wird nichts nachgeholt."""
     heute = B.berlin_day(now)
-    letzter = status(trader_dir).get("letzter")
+    done = set(status(trader_dir).get("tage", []))
+    erster = min(done) if done else None
     out, d = [], heute
     while len(out) < NACHHOLEN_TAGE and (heute - d).days <= 14:
-        if letzter and d.isoformat() <= letzter:
+        if erster and d.isoformat() < erster:
             break
-        if B.is_handelstag(d, "de") and (d != heute or now >= B.at_berlin(heute, TAG_FERTIG_AB)):
+        if (B.is_handelstag(d, "de") and d.isoformat() not in done
+                and (d != heute or now >= B.at_berlin(heute, TAG_FERTIG_AB))):
             out.append(d)
         d -= B.TD(days=1)
     return sorted(out)
@@ -257,6 +265,8 @@ def main(argv=None):
     p.add_argument("--now")
     p.add_argument("--symbols", help="Komma-Liste statt Universum")
     p.add_argument("--trader-dir", default="trader")
+    p.add_argument("--trotz-luecken", action="store_true",
+                   help="Tag auch buchen, wenn Kerzen einzelner Titel fehlen (diese Titel fallen weg)")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     d = a.trader_dir
@@ -287,7 +297,11 @@ def main(argv=None):
             return 0
         symbols = [s.strip().upper() for s in a.symbols.split(",")] if a.symbols else universum(d)
         symbols = [s for s in symbols if B.referenz(s) == "de"]
-        rng = "5d" if (B.berlin_day(now) - tage[0]).days <= 4 else "1mo"
+        alter = (B.berlin_day(now) - tage[0]).days
+        if alter > 28 and not a.offline:
+            raise B.BoersenFehler("%s liegt %d Tage zurueck; 5-Minuten-Kerzen gibt es online nur fuer rund einen "
+                                  "Monat. Aeltere Tage nur mit --offline." % (tage[0].isoformat(), alter))
+        rng = "5d" if alter <= 4 else "1mo"
         cache = {}
 
         def bars_of(sym):
@@ -301,9 +315,16 @@ def main(argv=None):
 
         reports = []
         for day in tage:
-            rep = spiele_tag(day, cfg, bars_of, symbols, d)
+            rep = spiele_tag(day, cfg, bars_of, symbols, d, a.trotz_luecken)
             if rep["handelstag"] and symbols and len(rep["fehler"]) == len(symbols):
                 raise B.BoersenFehler("Keine Kursdaten fuer %s, z. B. %s" % (day.isoformat(), rep["fehler"][0]))
+            if rep.get("unvollstaendig"):
+                text = ("# Papier-Routine %s\n\nUnvollstaendig, nichts gebucht: Kerzen fehlen bei %d von %d Titeln, "
+                        "z. B. %s. Der Tag bleibt offen und wird beim naechsten Lauf erneut versucht "
+                        "(oder mit --trotz-luecken ohne diese Titel gebucht).\n"
+                        % (day.isoformat(), len(rep["fehler"]), len(symbols), rep["fehler"][0]))
+                reports.append((rep, text))
+                continue
             journal = B.read_json(os.path.join(d, "journal.json"), {"trades": []}) or {"trades": []}
             gesamt = JOURNAL.auswerten(JOURNAL.auswahl(journal.get("trades", []), modus="papier"))
             text = bericht_text(rep, gesamt, JOURNAL.live_check(gesamt, cfg))
