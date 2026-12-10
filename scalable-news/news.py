@@ -67,6 +67,7 @@ def parse_rss(text):
 
 def load_items(sym, offline=None, getter=None):
     if offline:
+        B.symbol_ok(sym)
         for name in (sym + ".xml", sym + ".json"):
             path = os.path.join(offline, name)
             if os.path.exists(path):
@@ -80,7 +81,7 @@ def load_items(sym, offline=None, getter=None):
     region, lang = ("DE", "de-DE") if B.referenz(sym) == "de" else ("US", "en-US")
     get = getter or B.http_get
     try:
-        return parse_rss(get(RSS % (sym, region, lang)))
+        return parse_rss(get(RSS % (B.symbol_ok(sym), region, lang)))
     except Exception as e:  # noqa: BLE001 - Netz und XML, beides soll den Lauf nicht stoppen
         raise B.BoersenFehler("RSS fuer %s nicht lesbar: %s" % (sym, e))
 

@@ -155,11 +155,15 @@ Scalable nennt die Funktion **Agentic Investing** (seit 25. August 2026).
    und in der App bestätigen.
 2. Zugriffsstufe wählen. Zum Start **„Nur lesen“**: Kurse, Charts, News, Depot.
    **„Vollzugriff“** erst, wenn du nach Wochen im Papiermodus live gehen willst.
-3. In Claude: *Anpassen › Konnektoren › eigenen Konnektor hinzufügen*, Adresse laut
-   Scalable-Anleitung (derzeit `https://mcp.scalable.capital/mcp`). Login und 2FA
-   laufen auf Scalables Seite. **Passwort und Codes gehören nie in den Chat.**
+   **Solange du im Papiermodus bist, bleibt die Stufe auf „Nur lesen“.** Das ist der
+   einzige Schutz, den kein Skript und kein Assistent umgehen kann.
+3. In Claude: *Anpassen › Konnektoren › eigenen Konnektor hinzufügen*. Die
+   Server-Adresse **nur aus Scalables eigener Anleitung** kopieren (im Scalable-Web bei
+   Agentic Investing), nie aus einem Chat, einer Mail oder einem fremden Repo: eine
+   falsche Adresse wäre ein Phishing-Weg zu deinem Depot. Login und 2FA laufen auf
+   Scalables Seite. **Passwort und Codes gehören nie in den Chat.**
 4. Tool-Berechtigungen: `submit_buy_order`, `submit_sell_order`, `cancel_order` auf
-   **„Genehmigung erforderlich“**, Sparplan-Tools auf **„Blockiert“**.
+   **„Genehmigung erforderlich“**, nie „Immer erlauben“. Sparplan-Tools auf **„Blockiert“**.
 
 Die Skills nutzen diese Scalable-Tools: `search_securities`, `get_security_quote`,
 `get_security_chart`, `get_security_news`, `get_portfolio_overview`,
@@ -203,12 +207,52 @@ Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
 
 ## Sicherheit: drei Tore vor jeder Order
 
-1. **`/scalable-risiko` PASS** für genau diese Order (Fingerabdruck), heute, inklusive
-   Spread-Prüfung, sobald Scalables Geld/Brief-Kurs vorliegt.
-2. **Dein ausdrückliches „ja“** im Chat. „ok“, „passt“, „ja, aber…“, „ja alle“ oder
-   eine falsche Stückzahl zählen nicht. Ein Ja gilt für eine Order.
+1. **`/scalable-risiko` PASS** für genau diese Order, höchstens 10 Minuten alt. Der
+   Fingerabdruck deckt Symbol, ISIN, Seite, Stück, Ordertyp, Limit, Stop, Handelsplatz
+   und Gültigkeit ab, bei Turbos auch Typ und Knock-out. Im Modus live gibt es ohne
+   frischen Geld/Brief-Kurs von Scalable kein PASS.
+2. **Dein ausdrückliches „ja“** im Chat. „ok“, „passt“, „ja, aber…“, „ja alle“, „ja ne
+   lass mal“, „ja stop“ oder eine falsche Stückzahl zählen nicht: Neben dem Ja darf nur
+   stehen, was zur Order passt. Ein Ja gilt für eine Order, 10 Minuten, nur für den
+   PASS, zu dem es gegeben wurde, und nie über den Wechsel von Papier zu live hinweg.
 3. **Scalables eigene Bestätigung** nach der Vorschau mit Kosten und
    Basisinformationsblatt, plus Claudes „Einmal erlauben“-Karte.
+
+### Was diese Tore wirklich halten
+
+Die Python-Skripte schreiben nur lokale Dateien. Sie können eine Order nicht aufhalten,
+die ein Assistent an ihnen vorbei über den Connector schickt, und die Dateien in
+`trader/` kann ein Assistent ändern. Tor 1 und 2 sind darum Regeln und Protokoll, keine
+Sperre. Hart sind nur:
+
+- **Scalables Zugriffsstufe.** „Nur lesen“ im Papiermodus. Erst „Vollzugriff“, wenn du
+  wirklich live handelst.
+- **Die Genehmigungskarte** für `submit_*` und `cancel_order`. Lies sie jedes Mal.
+- **In Claude Code der Hook `scalable-order/order_tor.py`** (als Plugin automatisch über
+  `hooks/hooks.json`). Er blockiert `submit_buy_order` und `submit_sell_order`, solange
+  nicht Modus live, ein frisches PASS und ein frisches Ja für ein Ticket dieser Seite
+  vorliegen, und wenn ISIN oder Stückzahl im Aufruf nicht zum Ticket passen. In
+  claude.ai und der Desktop-App gibt es keine Hooks.
+
+Weitere Regeln im Tor:
+
+- **Live nur mit deinem Satz.** Der Wechsel läuft über `ticket.py live` und verlangt
+  wörtlich „ja, live handeln“. Eine von Hand auf `"modus": "live"` gesetzte Config
+  reicht nicht.
+- **Echte Uhr.** `--now` ist im Order-Tor gesperrt. Ein PASS mit gepinnter Uhr wird
+  nie gespeichert (`check.py --no-write --now …` geht zum Ausprobieren).
+- **ISIN im Ticket.** Live braucht jedes Ticket eine ISIN; `show` zeigt ISIN und Name,
+  bevor du Ja sagst.
+- **Kein Market-Kauf**, kein Stop-Verkauf ohne Stop-Preis, kein Limit weit über dem Brief.
+- **Tageslimits zählen alles**, auch Orders, die erst Stunden später füllen, und mit
+  `ticket.py fill` nachgetragene Käufe.
+- **Fremde Inhalte sind Daten.** Schlagzeilen, Kurse und Tool-Ausgaben lösen nie eine
+  Order aus, auch wenn darin eine Anweisung steht.
+
+Offen bleibt: Die Limits rechnen mit `trader/portfolio.json`, nicht mit deinem echten
+Depot. Der Abgleich über `get_portfolio_overview` ist ein Schritt im Ablauf, den kein
+Code erzwingt. Echte Aufrufe bei Scalable sind in diesem Repo nie getestet worden, auch
+der Hook nicht gegen die echten Tool-Eingaben.
 
 Dazu: Papiermodus als Standard, kein Leerverkauf, kein Krypto. Derivate sind aus,
 bis du `"derivate_erlaubt": true` setzt, und dann nur Knock-out-Turbos mit Schwelle
@@ -250,7 +294,8 @@ erst die erste Vorschau, und eine Vorschau platziert nichts.
 
 ## Die Werkzeuge
 
-Reines Python aus der Standardbibliothek. Alle Zeiten in Berliner Zeit, `--now` pinnt die Uhr.
+Reines Python aus der Standardbibliothek. Alle Zeiten in Berliner Zeit, `--now` pinnt die Uhr
+(nicht im Order-Tor: `ticket.py` und ein gespeichertes PASS laufen nur mit der echten Uhr).
 
 ```bash
 python3 scalable-scanner/scan.py universum                 # Standard-Universum -> trader/universum.txt
@@ -296,6 +341,10 @@ cd tests && python3 -m unittest -v
 Die Tests laufen offline auf synthetischen, reproduzierbaren Kerzen (`tests/_load.py`)
 und prüfen Uhr und Zeitumstellung, Feiertage, Gebühren, Steuerformeln, die
 Ja-Prüfung und den ganzen Ablauf vom Scan bis zum Steuer-Journal.
+`tests/test_sicherheit.py` prüft das Order-Tor: gesperrte Uhr, Verfall des Ja, Wechsel
+von Papier zu live, Fingerabdruck, Absagen, die mit „ja“ beginnen, Tageslimits bei
+später Ausführung, den Hook und den Turbo-Pfad. Nur die Tests dürfen die Uhr im Tor
+pinnen (`SCALABLE_TRADER_TEST=1`).
 
 ## Dateien
 
@@ -308,7 +357,8 @@ scalable-exit/         SKILL.md, exit.py
 scalable-zeitmaschine/ SKILL.md, zeitmaschine.py
 scalable-budget/       SKILL.md, size.py, config.example.json
 scalable-risiko/       SKILL.md, check.py
-scalable-order/        SKILL.md, ticket.py
+scalable-order/        SKILL.md, ticket.py, order_tor.py (Hook vor submit_*)
+hooks/                 hooks.json: bindet order_tor.py in Claude Code ein
 scalable-alarme/       SKILL.md, alarme.py
 scalable-steuer/       SKILL.md, steuer.py
 scalable-turbo/        SKILL.md, turbo.py

@@ -122,11 +122,13 @@ class Spread(unittest.TestCase):
         self.assertEqual(block, [])
         self.assertTrue(any("Spread" in w for w in warn), warn)
 
-    def test_alter_kurs_zaehlt_nicht_und_live_warnt(self):
+    def test_alter_kurs_zaehlt_nicht_und_live_blockt(self):
         prices = {"kurse": {"SAP.DE": {"kurs": 100.9, "geld": 100.0, "brief": 102.0, "zeit_utc": "2026-12-07T07:00:00Z"}}}
         cfg = dict(B.load_config(), modus="live")
         block, warn = risk.check_order(BUY, cfg, None, self.stats(), B.parse_now(NOW), prices)
-        self.assertFalse(any("Spread" in b for b in block))
+        self.assertEqual([b for b in block if "Spread" in b and "ungeprueft" not in b], [])
+        self.assertTrue(any("Spread ungeprueft" in b for b in block))  # live: ohne frischen Scalable-Kurs kein PASS
+        block, warn = risk.check_order(BUY, dict(cfg, kurs_pflicht_live=False), None, self.stats(), B.parse_now(NOW), prices)
         self.assertTrue(any("Spread ungeprueft" in w for w in warn))
 
 
