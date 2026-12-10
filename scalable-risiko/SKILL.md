@@ -50,7 +50,17 @@ Gebuehren ueber `max_verlust_pro_trade_eur` (gemessen vom Limit); Chance:Risiko 
 unter `min_chance_risiko`; heutiger Verlust + offenes Risiko + dieses ueber
 `max_tagesverlust_eur`; `max_trades_pro_tag` oder `max_orders_pro_tag` erreicht;
 dieselbe Order heute schon platziert; Volumen ueber Cash minus Puffer, `max_order_eur`
-oder `max_position_pct`.
+oder `max_position_pct`; Spread ueber `max_spread_anteil_pct` (25 %) des Verlusts am Stop.
+
+## Spread
+
+Der Spread kostet bei jedem Round-Trip, und an gettex und EIX ausserhalb der
+Xetra-Zeiten oft mehr als die Gebuehr. Hat Claude mit Scalables
+`get_security_quote` Geld und Brief nach `trader/prices.json` geschrieben
+(`{"kurse": {"SAP.DE": {"kurs": .., "geld": .., "brief": .., "waehrung": "EUR", "zeit_utc": ".."}}}`,
+nicht aelter als `kurs_max_alter_min`), rechnet die Pruefung: Spread in Prozent x
+Volumen. Ueber `max_spread_anteil_pct` des Verlusts am Stop: BLOCK. Ab der Haelfte:
+Hinweis. Fehlt der Kurs im Modus live: Hinweis "Spread ungeprueft".
 
 Hinweis (kein BLOCK): Gebuehrenanteil ueber `max_gebuehren_anteil_pct`; Volumen
 unter `min_order_eur`; US-Preise aus Umrechnung; ausserhalb der Referenz-Session

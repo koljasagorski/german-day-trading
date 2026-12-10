@@ -16,11 +16,28 @@
   "max_gebuehren_anteil_pct": 20,
   "limit_puffer_pct": 0.2,
   "stop_pflicht": true,
-  "einstieg_de": {"nicht_vor": "09:15", "nicht_nach": "16:30", "glatt_bis": "17:20", "zeitzone": "Berlin"},
-  "einstieg_us": {"nicht_vor": "09:45", "nicht_nach": "15:00", "glatt_bis": "15:50", "zeitzone": "New York"},
+  "einstieg_de": {
+    "nicht_vor": "09:15",
+    "nicht_nach": "16:30",
+    "glatt_bis": "17:20",
+    "zeitzone": "Berlin"
+  },
+  "einstieg_us": {
+    "nicht_vor": "09:45",
+    "nicht_nach": "15:00",
+    "glatt_bis": "15:50",
+    "zeitzone": "New York"
+  },
   "modus": "papier",
   "gesperrt": [],
   "kirchensteuer": 0,
   "sparerpauschbetrag_eur": 1000,
-  "freistellungsauftrag_eur": 1000
+  "freistellungsauftrag_eur": 1000,
+  "quelle": "auto",
+  "kurs_max_alter_min": 15,
+  "max_spread_anteil_pct": 25,
+  "einstand_bei_r": 1.0,
+  "live_min_trades": 30,
+  "live_min_profitfaktor": 1.2,
+  "live_max_drawdown_tage": 3
 }

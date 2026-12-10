@@ -14,8 +14,10 @@
 2. Historie: Dieselbe Regel (ORB, gleicher Stop-Typ, gleiches R-Ziel) auf
    jeder vergangenen Sitzung: wie oft ausgeloest, Ziel, Stop, keins.
 
-Netto-Hinweis: Gebuehren (bei Scalable 2 x 0,99-1,99 EUR je Round-Trip) und
-Abgeltungsteuer kommen erst in scalable-budget und scalable-steuer dazu.
+Netto: Die Gebuehren des Round-Trips (bei Scalable 2 x 0-1,99 EUR) werden in R
+umgerechnet und abgezogen. Die Stueckzahl dafuer wird wie in scalable-budget aus
+max_verlust_pro_trade_eur geschaetzt. Das Urteil richtet sich nach dem Netto-Wert.
+Abgeltungsteuer rechnet erst scalable-steuer.
 Eine Simulation ist keine Prognose: Nachrichten, Ad-hoc-Meldungen und
 Handelsaussetzungen kommen in 60 Tagen Historie oft nicht vor.
 """
@@ -132,11 +134,42 @@ def history(sessions, plan, flat_hhmm, or_minutes=15):
     return out
 
 
+def gebuehren_in_r(plan, cfg):
+    """Round-Trip-Gebuehren als Anteil von 1R, mit der Stueckzahl, die scalable-budget
+    aus max_verlust_pro_trade_eur waehlen wuerde. None, wenn nicht rechenbar."""
+    import math
+    sym = plan["symbol"]
+    try:
+        entry = B.to_eur(float(plan["einstieg"]), sym, cfg)
+        risk = entry - B.to_eur(float(plan["stop"]), sym, cfg)
+        venue = B.venue_for(sym, cfg)
+        max_loss = float(cfg["max_verlust_pro_trade_eur"])
+        budget = float(cfg["budget_eur"])
+        cap = min(budget * (1 - cfg["cash_puffer_pct"] / 100.0), budget * cfg["max_position_pct"] / 100.0,
+                  float(cfg["max_order_eur"]))
+        qty = 1
+        for _ in range(3):
+            fees = B.roundtrip_gebuehr(venue, qty * entry, cfg)
+            qty = int(math.floor(min((max_loss - fees) / risk, cap / entry) + 1e-9))
+            if qty <= 0:
+                return None
+        fees = B.roundtrip_gebuehr(venue, qty * entry, cfg)
+    except (B.BoersenFehler, KeyError, ValueError, ZeroDivisionError):
+        return None
+    if risk <= 0:
+        return None
+    return round(fees / (qty * risk), 3)
+
+
 def verdict(mc):
+    r = mc.get("r_mittel_netto")
+    netto = r is not None
+    if r is None:
+        r = mc["r_mittel"]
     edge = mc["ziel_zuerst"] - mc["stop_zuerst"]
-    if mc["r_mittel"] is not None and mc["r_mittel"] > 0.15 and edge > 0.1:
-        return "eher guenstig (vor Gebuehren und Steuern)"
-    if mc["r_mittel"] is not None and mc["r_mittel"] < -0.15:
+    if r is not None and r > 0.15 and edge > 0.1:
+        return "eher guenstig (%s, vor Steuern)" % ("nach Gebuehren" if netto else "vor Gebuehren")
+    if r is not None and r < -0.15:
         return "eher unguenstig"
     return "nahe am Muenzwurf"
 
@@ -162,6 +195,10 @@ def run(plan, bars, now, cfg, replays=10000, seed=19, window=2, or_minutes=15):
     pool = build_pool(past)
     mc = simulate(pool, start_price, first_slot, last_slot, stop, target, entry, replays, seed, window)
     hist = history(past, plan, plan["glatt_bis"], or_minutes)
+    fee_r = gebuehren_in_r(plan, cfg)
+    mc["gebuehren_r"] = fee_r
+    mc["r_mittel_netto"] = round(mc["r_mittel"] - fee_r, 3) if (fee_r is not None and mc["r_mittel"] is not None) else None
+    hist["r_summe_netto"] = round(hist["r_summe"] - hist["ausgeloest"] * fee_r, 2) if fee_r is not None else None
     return {"erstellt_von": "scalable-zeitmaschine", "symbol": sym, "stand": B.fmt_berlin(now, True),
             "startkurs": round(start_price, 4), "glatt_bis": B.fmt_berlin(flat), "simulation": mc,
             "historie": hist, "urteil": verdict(mc), "vergangene_sitzungen": len(past),
@@ -178,8 +215,12 @@ def say(doc):
             B.zahl(mc["r_mittel"]), B.zahl(mc["r_p10"]), B.zahl(mc["r_median"]), B.zahl(mc["r_p90"])),
         "  Historie: Regel %d-mal ausgeloest in %d Sitzungen, Ziel %d, Stop %d, keins %d (Summe %s R)" % (
             h["ausgeloest"], h["sitzungen"], h["ziel"], h["stop"], h["keins"], B.zahl(h["r_summe"])),
+        "  Netto nach Gebuehren: %s" % (
+            "Gebuehren %s R je Trade, Mittel %s R, Historie %s R" % (
+                B.zahl(mc["gebuehren_r"]), B.zahl(mc["r_mittel_netto"]), B.zahl(h.get("r_summe_netto")))
+            if mc.get("gebuehren_r") is not None else "nicht rechenbar (eurusd fehlt oder kein ganzes Stueck)"),
         "  Urteil: %s." % doc["urteil"],
-        "  Vor Gebuehren und Steuern. Simulation, keine Prognose."]
+        "  Vor Steuern. Simulation, keine Prognose."]
     return "\n".join(lines)
 
 
@@ -200,7 +241,7 @@ def main(argv=None):
         cfg = B.load_config(os.path.join(a.trader_dir, "config.json"))
         plan = B.read_json(os.path.join(a.trader_dir, "plan.json"), required=True)
         now = B.parse_now(a.now)
-        bars = B.load_bars(plan["symbol"], a.offline, "60d", "5m")
+        bars = B.kerzen(plan["symbol"], cfg, a.offline, a.trader_dir, "60d", "5m")
         doc = run(plan, bars, now, cfg, a.replays, a.seed, a.fenster, a.or_minuten)
     except B.BoersenFehler as e:
         print("Fehler: %s" % e, file=sys.stderr)

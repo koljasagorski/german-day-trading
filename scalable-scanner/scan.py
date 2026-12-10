@@ -23,7 +23,8 @@ orb    Opening-Range-Breakout auf 5-Minuten-Kerzen. Die Range sind die ersten
        Ein Treffer ist die erste abgeschlossene Kerze, die UEBER dem Range-Hoch
        schliesst.
 
-Kursdaten: Yahoo Finance (inoffiziell, kann verzoegert sein). --offline PFAD
+Kursdaten: zuerst trader/kurse/ (aus Scalables get_security_chart, siehe "quelle"
+in der Config), sonst Yahoo Finance (inoffiziell, kann verzoegert sein). --offline PFAD
 liest Dateien statt Netz: ein Ordner mit <SYMBOL>.json oder eine Buendel-Datei
 {"SAP.DE": <chart>, ...}. Zeiten in Berliner Zeit; --now pinnt die Uhr.
 
@@ -123,7 +124,7 @@ def cmd_daily(a, symbols, now):
     for i, sym in enumerate(symbols):
         ref = B.referenz(sym)
         try:
-            bars = B.load_bars(sym, a.offline, "3mo", "1d")
+            bars = B.kerzen(sym, a.cfg, a.offline, a.trader_dir, "3mo", "1d")
         except B.BoersenFehler as e:
             errors.append("%s: %s" % (sym, e))
             continue
@@ -154,7 +155,7 @@ def cmd_orb(a, symbols, now):
         if not s or now < s[0] + B.TD(minutes=a.or_minuten + 5):
             continue
         try:
-            bars = B.load_bars(sym, a.offline, "1d", "5m")
+            bars = B.kerzen(sym, a.cfg, a.offline, a.trader_dir, "1d", "5m")
         except B.BoersenFehler as e:
             errors.append("%s: %s" % (sym, e))
             continue
@@ -193,6 +194,7 @@ def main(argv=None):
     p.add_argument("--no-write", action="store_true")
     a = p.parse_args(argv)
     try:
+        a.cfg = B.load_config(os.path.join(a.trader_dir, "config.json"))
         now = B.parse_now(a.now)
         uni_path = a.universe or (os.path.join(a.trader_dir, "universum.txt")
                                   if os.path.exists(os.path.join(a.trader_dir, "universum.txt")) else DEFAULT_UNIVERSE)

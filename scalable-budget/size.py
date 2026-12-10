@@ -33,17 +33,19 @@ import boerse as B  # noqa: E402
 FRESH_MIN = 15
 
 
-def fresh_price(prices, symbol, now):
-    q = (prices or {}).get("kurse", {}).get(symbol)
+def fresh_price(prices, symbol, now, cfg=None):
+    """Frischer Kurs in der Waehrung der Kursdaten (US-Titel: USD). Ein Scalable-Kurs
+    in EUR wird dafuer mit eurusd zurueckgerechnet; mit Brief, wenn vorhanden."""
+    q = B.frischer_kurs(prices, symbol, now, FRESH_MIN)
     if not q or q.get("kurs") is None:
         return None
-    try:
-        t = B.parse_now(q["zeit_utc"] if q["zeit_utc"].endswith("Z") else q["zeit_utc"] + "Z")
-    except (KeyError, B.BoersenFehler):
-        return None
-    if now - t > B.TD(minutes=FRESH_MIN) or t > now + B.TD(minutes=1):
-        return None
-    return float(q["kurs"])
+    px = float(q.get("brief") or q["kurs"])
+    if q.get("waehrung") == "EUR" and B.waehrung(symbol) == "USD":
+        fx = (cfg or {}).get("eurusd")
+        if not fx:
+            return None
+        px *= float(fx)
+    return px
 
 
 def size(plan, cfg, portfolio=None, prices=None, now=None):
@@ -51,7 +53,7 @@ def size(plan, cfg, portfolio=None, prices=None, now=None):
     venue = B.venue_for(sym, cfg)
     entry = float(plan["einstieg"])
     warn = []
-    fp = fresh_price(prices, sym, now) if now else None
+    fp = fresh_price(prices, sym, now, cfg) if now else None
     if fp and fp > entry:
         warn.append("Kurs steht schon bei %s, Risiko vom hoeheren Wert gemessen" % B.zahl(fp))
         entry = fp

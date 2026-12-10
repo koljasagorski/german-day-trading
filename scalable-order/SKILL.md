@@ -39,6 +39,7 @@ python3 "${CLAUDE_SKILL_DIR}/ticket.py" papier --index 1 --kurs 100.85       # P
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" result --index 1 --status ausgefuehrt --order-id ID --stueck 36 --kurs 100.85
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" stop --symbol SAP.DE                 # Folge-Ticket: Stop-Loss-Verkauf
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" flatten --symbol SAP.DE              # Verkaufsticket fuer den Bestand
+python3 "${CLAUDE_SKILL_DIR}/ticket.py" nachziehen --symbol SAP.DE           # Stop auf Einstand (nach +1R)
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" fill --symbol SAP.DE --side sell --stueck 36 --kurs 102.90
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" log
 ```
@@ -75,9 +76,12 @@ Immer `approve` mit der woertlichen Antwort aufrufen, nie selbst entscheiden.
 Scalable bietet **keine OCO- und keine Bracket-Orders**. Ein Day-Trade sind darum
 bis zu drei Orders, jede mit eigenem Ja:
 
-1. **Kauf**: `search_securities` (ISIN bestaetigen) -> `get_security_quote`
-   (EUR-Kurs am Handelsplatz mit dem Ticket abgleichen; bei US-Titeln Stop und
-   Limit im gleichen prozentualen Abstand setzen) -> `preview_buy_order` (ISIN,
+1. **Kauf**: `search_securities` (ISIN bestaetigen) -> `list_order_venues`
+   (ist der Handelsplatz aus dem Ticket fuer dieses Wertpapier freigeschaltet?
+   Sonst stoppen und neu planen) -> `get_security_quote` (EUR-Kurs, Geld und
+   Brief am Handelsplatz mit dem Ticket abgleichen und nach `trader/prices.json`
+   schreiben, dann scalable-risiko erneut: es prueft den Spread; bei US-Titeln
+   Stop und Limit im gleichen prozentualen Abstand setzen) -> `preview_buy_order` (ISIN,
    Stueck, Ordertyp Limit, Limitpreis, Handelsplatz) -> Kosten, Basisinformationsblatt
    und Warnungen dem Nutzer zeigen -> Ja -> `submit_buy_order`.
    Ergebnis mit `ticket.py result` buchen.
@@ -87,6 +91,15 @@ bis zu drei Orders, jede mit eigenem Ja:
 3. **Ziel und Glattstellzeit** als Alarm (scalable-alarme, zusaetzlich
    `create_price_alert` fuer das Ziel). Klingelt einer: offene Stop-Order mit
    `cancel_order` loeschen, `ticket.py flatten`, scalable-risiko, Ja, verkaufen.
+4. **Stop nachziehen** bei +1R (Alarm `einstand`): alte Stop-Order mit
+   `cancel_order` loeschen, `ticket.py nachziehen --symbol X` (Standard: Einstand
+   inkl. beider Gebuehren; `--stop PREIS` fuer einen eigenen Wert, nur nach oben),
+   scalable-risiko, Ja, neue Stop-Order. Ein Trailing-Stop fehlt bei Scalable.
+
+**Gueltigkeit**: Limit- und Stop-Limit-Orders gelten bei Scalable bis zu 360 Tage.
+Bietet die Vorschau eine Tagesgueltigkeit an, diese waehlen. Sonst eine nicht
+ausgefuehrte Kauf-Order spaetestens zum Ende des Einstiegsfensters (Alarm
+`verfall`) mit `cancel_order` loeschen, alle offenen Orders zur Glattstellzeit.
 
 Ordertypen bei Scalable: Market (Kauf mit automatischem Schutzlimit 4 % ueber
 Brief, nur Tagesgueltigkeit), Limit, Stop (Stop-Market), Stop-Limit, dazu

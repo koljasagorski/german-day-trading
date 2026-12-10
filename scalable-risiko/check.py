@@ -17,6 +17,8 @@ Einstieg (Kauf) wird blockiert, wenn:
   - Trades heute >= max_trades_pro_tag, Orders heute >= max_orders_pro_tag
   - Volumen > max_order_eur, > Cash minus Puffer oder > max_position_pct
   - dieselbe Order (Fingerabdruck) wurde heute schon platziert
+  - der Spread (Geld/Brief aus trader/prices.json) frisst mehr als
+    max_spread_anteil_pct (25 %) des Verlusts am Stop
 Warnungen: Gebuehrenanteil hoch, Volumen unter min_order_eur, US-Kurs aus
 Umrechnung, ausserhalb der Referenz-Session (breiter Spread).
 
@@ -48,7 +50,26 @@ def day_stats(state, day):
             "offenes_risiko": open_risk, "fingerprints": fps}
 
 
-def check_order(o, cfg, portfolio, stats, now):
+def spread_check(o, qty, limit, loss, cfg, prices, now, block, warn):
+    """Spread aus einem frischen Geld/Brief-Kurs (Scalables get_security_quote) gegen den Verlust am Stop."""
+    q = B.frischer_kurs(prices, str(o.get("symbol", "")).upper(), now, float(cfg.get("kurs_max_alter_min", 15)))
+    sp = B.spread(q) if q else None
+    if sp is None:
+        if str(cfg.get("modus")) == "live":
+            warn.append("Spread ungeprueft: kein frischer Geld/Brief-Kurs in trader/prices.json (get_security_quote)")
+        return
+    cost = qty * float(limit) * sp
+    if loss:
+        share = cost / loss * 100
+        grenze = float(cfg.get("max_spread_anteil_pct", 25))
+        if share > grenze + 1e-9:
+            block.append("Spread %s (%s) frisst %s %% des Verlusts am Stop (Grenze max_spread_anteil_pct %s %%)"
+                         % (B.pct(sp, 2), B.eur(cost), B.zahl(share, 0), B.zahl(grenze, 0)))
+        elif share > grenze / 2:
+            warn.append("Spread %s (%s) = %s %% des Verlusts am Stop" % (B.pct(sp, 2), B.eur(cost), B.zahl(share, 0)))
+
+
+def check_order(o, cfg, portfolio, stats, now, prices=None):
     block, warn = [], []
     sym = str(o.get("symbol", "")).upper()
     side = o.get("side")
@@ -116,6 +137,7 @@ def check_order(o, cfg, portfolio, stats, now):
             block.append("Tagesrisiko %s (Verlust heute %s + offenes Risiko %s + dieses %s) ueber %s"
                          % (B.eur(day_loss), B.eur(-min(0.0, stats["realisiert"])), B.eur(stats["offenes_risiko"]),
                             B.eur(loss), B.eur(cfg["max_tagesverlust_eur"])))
+        spread_check(o, qty, limit, loss, cfg, prices, now, block, warn)
         share = fees / loss * 100
         if share > cfg["max_gebuehren_anteil_pct"]:
             warn.append("Gebuehren %s = %s %% des Verlusts am Stop" % (B.eur(fees), B.zahl(share, 0)))
@@ -143,12 +165,12 @@ def check_order(o, cfg, portfolio, stats, now):
     return block, warn
 
 
-def run(orders, cfg, portfolio, state, now):
+def run(orders, cfg, portfolio, state, now, prices=None):
     day = B.berlin_day(now).isoformat()
     stats = day_stats(state, day)
     out = []
     for o in orders:
-        block, warn = check_order(o, cfg, portfolio, stats, now)
+        block, warn = check_order(o, cfg, portfolio, stats, now, prices)
         v = "BLOCK" if block else "PASS"
         out.append({"symbol": o.get("symbol"), "side": o.get("side"), "stueck": o.get("stueck"),
                     "fingerprint": B.fingerprint(o), "urteil": v, "gruende": block, "warnungen": warn})
@@ -191,7 +213,8 @@ def main(argv=None):
             raise B.BoersenFehler("Keine Orders in trader/orders.json")
         now = B.parse_now(a.now)
         doc = run(orders, cfg, B.read_json(os.path.join(d, "portfolio.json")),
-                  B.read_json(os.path.join(d, "state", "broker.json")), now)
+                  B.read_json(os.path.join(d, "state", "broker.json")), now,
+                  B.read_json(os.path.join(d, "prices.json")))
     except B.BoersenFehler as e:
         print("Fehler: %s" % e, file=sys.stderr)
         return 1
