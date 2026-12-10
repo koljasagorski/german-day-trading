@@ -1,0 +1,225 @@
+{
+  "datum": "2026-12-08",
+  "handelstag": true,
+  "kandidaten": 25,
+  "universum": 42,
+  "trades": [
+    {
+      "datum": "2026-12-08",
+      "symbol": "BNR.DE",
+      "art": "aktie",
+      "stueck": 65,
+      "kauf_eur": 57.54,
+      "verkauf_eur": 57.0715,
+      "gebuehren_eur": 3.98,
+      "ergebnis_eur": -34.43,
+      "risiko_eur": 41.68,
+      "modus": "papier",
+      "quelle": "scalable-routine",
+      "setup": "orb",
+      "handelsplatz": "xetra",
+      "stop_eur": 57.1,
+      "ziel_eur": 58.48,
+      "ausstieg": "stop",
+      "kauf_um": "09:20",
+      "verkauf_um": "16:05",
+      "r": -0.83
+    }
+  ],
+  "abgelehnt": [
+    {
+      "symbol": "DHL.DE",
+      "zeit": "09:20",
+      "gruende": [
+        "Chance:Risiko netto 0,52 unter 1,00",
+        "Volumen 3.707,58 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "HNR1.DE",
+      "zeit": "09:20",
+      "gruende": [
+        "Chance:Risiko netto 0,75 unter 1,00",
+        "Volumen 3.600,00 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "PAH3.DE",
+      "zeit": "09:20",
+      "gruende": [
+        "Chance:Risiko netto 0,45 unter 1,00",
+        "Volumen 3.743,82 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "SAP.DE",
+      "zeit": "09:20",
+      "gruende": [
+        "Chance:Risiko netto 0,98 unter 1,00",
+        "Volumen 3.618,74 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "SY1.DE",
+      "zeit": "09:20",
+      "gruende": [
+        "Chance:Risiko netto 0,91 unter 1,00",
+        "Volumen 3.697,78 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "BMW.DE",
+      "zeit": "09:25",
+      "gruende": [
+        "Chance:Risiko netto 0,97 unter 1,00",
+        "Volumen 3.695,36 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "DB1.DE",
+      "zeit": "09:25",
+      "gruende": [
+        "Chance:Risiko netto 0,87 unter 1,00",
+        "Volumen 3.525,94 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "MTX.DE",
+      "zeit": "09:25",
+      "gruende": [
+        "Chance:Risiko netto 0,60 unter 1,00",
+        "Volumen 3.484,00 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "MUV2.DE",
+      "zeit": "09:25",
+      "gruende": [
+        "Volumen 3.506,22 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "SIE.DE",
+      "zeit": "09:25",
+      "gruende": [
+        "Chance:Risiko netto 0,77 unter 1,00",
+        "Volumen 3.502,72 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "CON.DE",
+      "zeit": "09:30",
+      "gruende": [
+        "Chance:Risiko netto 0,74 unter 1,00",
+        "Volumen 3.678,43 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "DTE.DE",
+      "zeit": "09:30",
+      "gruende": [
+        "Chance:Risiko netto 0,86 unter 1,00",
+        "Volumen 3.729,12 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "EOAN.DE",
+      "zeit": "09:30",
+      "gruende": [
+        "Chance:Risiko netto 0,70 unter 1,00",
+        "Volumen 3.739,20 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "MBG.DE",
+      "zeit": "09:30",
+      "gruende": [
+        "Chance:Risiko netto 0,65 unter 1,00",
+        "Volumen 3.725,37 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "RWE.DE",
+      "zeit": "09:30",
+      "gruende": [
+        "Chance:Risiko netto 0,66 unter 1,00",
+        "Volumen 3.718,56 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "DBK.DE",
+      "zeit": "09:35",
+      "gruende": [
+        "Chance:Risiko netto 0,85 unter 1,00",
+        "Volumen 3.736,48 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "G24.DE",
+      "zeit": "09:40",
+      "gruende": [
+        "Chance:Risiko netto 0,68 unter 1,00",
+        "Volumen 3.735,06 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "HEI.DE",
+      "zeit": "09:40",
+      "gruende": [
+        "Chance:Risiko netto 0,73 unter 1,00",
+        "Volumen 3.602,02 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "ALV.DE",
+      "zeit": "10:10",
+      "gruende": [
+        "Chance:Risiko netto 0,33 unter 1,00",
+        "Volumen 3.303,58 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "ZAL.DE",
+      "zeit": "10:20",
+      "gruende": [
+        "Chance:Risiko netto 1,00 unter 1,00",
+        "Volumen 3.724,50 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "DTG.DE",
+      "zeit": "10:40",
+      "gruende": [
+        "Chance:Risiko netto 0,65 unter 1,00",
+        "Volumen 3.726,00 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "VNA.DE",
+      "zeit": "10:50",
+      "gruende": [
+        "Chance:Risiko netto 0,59 unter 1,00",
+        "Volumen 3.737,28 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "SRT3.DE",
+      "zeit": "12:50",
+      "gruende": [
+        "Chance:Risiko netto 0,51 unter 1,00",
+        "Volumen 3.662,52 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    },
+    {
+      "symbol": "VOW3.DE",
+      "zeit": "14:40",
+      "gruende": [
+        "Chance:Risiko netto 0,80 unter 1,00",
+        "Volumen 3.698,66 EUR ueber freiem Cash 1.266,16 EUR minus 10 % Puffer"
+      ]
+    }
+  ],
+  "fehler": [],
+  "ergebnis_eur": -34.43,
+  "cash_eur": 4971.83
+}
