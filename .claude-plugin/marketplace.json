@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "german-day-trading",
+  "description": "Scalable Day-Trader: der Day-Trader-Skill für Deutschland und Scalable Capital",
+  "owner": {
+    "name": "koljasagorski",
+    "url": "https://github.com/koljasagorski"
+  },
+  "plugins": [
+    {
+      "name": "scalable-day-trader",
+      "description": "Scanner, News, Einstiegs-Timer, Ausstiegsplaner, Zeitmaschine (10.000 Simulationen), Budget, Risiko, Order über Scalables MCP (Papiermodus als Standard, nie ohne dein Ja), Alarme und Steuer-Rechner.",
+      "source": "./",
+      "category": "productivity",
+      "homepage": "https://github.com/koljasagorski/german-day-trading"
+    }
+  ]
+}

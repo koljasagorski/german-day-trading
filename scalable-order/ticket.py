@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Order-Tickets fuer Scalable Capital: zeigt, holt dein Ja, protokolliert. Spricht nie selbst mit Scalable.
+
+    python3 ticket.py show                                   # alle Tickets, BEREIT oder nicht
+    python3 ticket.py approve --index 1 --reply "ja"         # dein Ja, woertlich protokolliert
+    python3 ticket.py result --index 1 --status platziert --order-id ABC123
+    python3 ticket.py fill --symbol SAP.DE --side buy --stueck 9 --kurs 245.40
+    python3 ticket.py papier --index 1 --kurs 245.40          # Papiermodus: simulierte Ausfuehrung
+    python3 ticket.py stop --symbol SAP.DE                   # Folge-Ticket: Stop-Loss-Verkauf
+    python3 ticket.py flatten --symbol SAP.DE                # Verkaufsticket fuer den ganzen Bestand
+    python3 ticket.py log
+
+Ein Ticket ist BEREIT nur, wenn scalable-risiko genau diese Order (Fingerabdruck)
+in den letzten 10 Minuten mit PASS bewertet hat; danach braucht es eine neue Pruefung. Ein Ja gilt nur, wenn es mit "ja" beginnt, keine
+Frage, keine Bedingung und keine andere Order nennt. Danach fuehrt Claude den
+Ablauf ueber Scalables MCP aus: preview_buy_order -> Kosten und Basisinformationen
+zeigen -> submit_buy_order (Scalable fragt die Bestaetigung selbst noch einmal ab).
+
+Dateien: trader/orders.json, trader/state/risk.json, trader/state/broker.json,
+trader/portfolio.json, trader/journal.json (abgeschlossene Trades fuer scalable-steuer).
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_gemeinsam"))
+import boerse as B  # noqa: E402
+
+JA = ("ja", "j", "yes")
+SAMMEL = {"alle", "alles", "beide", "rest", "jede", "jeden", "sämtliche", "saemtliche", "all", "both"}
+ZWEIFEL = {"nein", "nicht", "kein", "keine", "warte", "warten", "abbrechen", "stopp", "aber", "vielleicht",
+           "später", "spaeter", "falls", "wenn", "erst", "moment", "doch", "eventuell", "no", "wait", "but"}
+TYP = {"market": "Market", "limit": "Limit", "stop": "Stop (Stop-Market)", "stop_limit": "Stop-Limit"}
+
+
+def plain(o):
+    side = "KAUF" if o["side"] == "buy" else "VERKAUF"
+    venue = B.HANDELSPLAETZE.get(o.get("handelsplatz"), {}).get("name", o.get("handelsplatz"))
+    typ = o.get("ordertyp", "market")
+    if typ == "limit":
+        how = "Limit %s" % B.eur(o.get("limit_eur"))
+    elif typ == "stop":
+        how = "Stop %s" % B.eur(o.get("stop_preis_eur") or o.get("stop_eur"))
+    elif typ == "stop_limit":
+        how = "Stop %s, Limit %s" % (B.eur(o.get("stop_preis_eur")), B.eur(o.get("limit_eur")))
+    else:
+        how = "Market" + (" (Scalable setzt beim Kauf ein Schutzlimit 4 % ueber Brief)" if o["side"] == "buy" else "")
+    return "%s %d %s, %s, %s, gueltig %s" % (side, o["stueck"], o["symbol"], how, venue, o.get("gueltig", "heute"))
+
+
+def numbers(o):
+    out = {float(o["stueck"])}
+    for k in ("limit_eur", "stop_eur", "stop_preis_eur", "ziel_eur"):
+        if o.get(k) is not None:
+            out.add(round(float(o[k]), 2))
+    return out
+
+
+def parse_yes(reply, order, other_symbols=()):
+    """Ist die Antwort ein ausdrueckliches Ja fuer GENAU diese Order? -> (ok, grund)"""
+    raw = (reply or "").strip()
+    if not raw:
+        return False, "Antwort ist leer"
+    if "?" in raw:
+        return False, "Antwort ist eine Frage, kein Ja"
+    words = re.findall(r"[a-zäöüß']+", raw.lower())
+    if not words or words[0] not in JA:
+        return False, "Nur eine Antwort, die mit \"ja\" beginnt, zaehlt (nicht ok, passt, mach)"
+    if SAMMEL & set(words):
+        return False, "Ein Ja gilt fuer genau eine Order, nicht fuer mehrere"
+    if ZWEIFEL & set(words[1:]):
+        return False, "Die Antwort enthaelt eine Bedingung oder einen Zweifel; bitte neu fragen"
+    sym = order["symbol"].upper()
+    tokens = set(re.findall(r"[A-Z][A-Z0-9]{1,5}(?:\.[A-Z]{1,2})?", raw.upper()))
+    named = tokens & ({s.upper() for s in other_symbols} - {sym})
+    if named:
+        return False, "Die Antwort nennt %s, diese Order ist fuer %s" % (", ".join(sorted(named)), sym)
+    nums = []
+    for n in re.findall(r"\d+(?:[.,]\d+)?", raw):
+        nums.append(float(n.replace(".", "").replace(",", ".")) if "," in n else float(n))
+    if nums:
+        want = numbers(order)
+        wrong = [n for n in nums if not any(abs(n - w) < 0.005 for w in want)]
+        if wrong:
+            nums = wrong
+            return False, "Die Antwort nennt %s, die Order lautet: %s" % (", ".join(B.zahl(n) for n in nums), plain(order))
+    return True, "ausdrueckliches Ja fuer: %s" % plain(order)
+
+
+def load(d):
+    orders = (B.read_json(os.path.join(d, "orders.json"), {}) or {}).get("orders", [])
+    risk = B.read_json(os.path.join(d, "state", "risk.json"), {}) or {}
+    state = B.read_json(os.path.join(d, "state", "broker.json"), {"log": []}) or {"log": []}
+    return orders, risk, state
+
+
+FRISCH_MIN = 10  # so alt darf ein PASS beim Ja und bei der Ausfuehrung hoechstens sein
+
+
+def risk_fresh(risk, now):
+    t = risk.get("zeit_utc")
+    if not t:
+        return False
+    age = now - B._ts(t)
+    return B.TD(0) <= age <= B.TD(minutes=FRISCH_MIN)
+
+
+def status_of(o, risk, state, day, now=None):
+    fp = B.fingerprint(o)
+    verdict = None
+    if risk.get("datum") == day:
+        for v in risk.get("urteile", []):
+            if v.get("fingerprint") == fp:
+                verdict = v
+    recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp]
+    last = recs[-1]["status"] if recs else None
+    if last in ("platziert", "ausgefuehrt"):
+        return "ERLEDIGT (%s)" % last, verdict
+    if not verdict:
+        return "NICHT GEPRUEFT (erst scalable-risiko laufen lassen)", verdict
+    if verdict["urteil"] != "PASS":
+        return "BLOCKIERT: " + "; ".join(verdict["gruende"]), verdict
+    if now is not None and not risk_fresh(risk, now):
+        return "VERALTET (PASS aelter als %d Minuten: scalable-risiko neu laufen lassen)" % FRISCH_MIN, verdict
+    if last == "freigegeben":
+        return "FREIGEGEBEN (jetzt ueber Scalable ausfuehren)", verdict
+    return "BEREIT (wartet auf dein Ja)", verdict
+
+
+def mcp_steps(o, cfg):
+    sell = o["side"] == "sell"
+    pre, sub = ("preview_sell_order", "submit_sell_order") if sell else ("preview_buy_order", "submit_buy_order")
+    steps = ["search_securities \"%s\" -> ISIN bestaetigen%s" % (o["symbol"], " (%s)" % o["isin"] if o.get("isin") else ""),
+             "get_security_quote -> aktuellen EUR-Kurs am Handelsplatz %s mit dem Ticket vergleichen" % o.get("handelsplatz"),
+             "%s mit ISIN, %d Stueck, %s, Handelsplatz %s -> Kosten, Basisinformationsblatt und Warnungen zeigen"
+             % (pre, o["stueck"], TYP.get(o.get("ordertyp"), o.get("ordertyp")), o.get("handelsplatz")),
+             "%s erst nach deinem Ja und Scalables eigener Bestaetigung" % sub]
+    if not sell and o.get("stop_eur"):
+        steps.append("nach der Ausfuehrung: ticket.py stop --symbol %s -> Stop-Loss-Verkauf %s (eigenes Ja)"
+                     % (o["symbol"], B.eur(o["stop_eur"])))
+        if o.get("ziel_eur"):
+            steps.append("create_price_alert fuer das Ziel %s und scalable-alarme fuer %s Uhr"
+                         % (B.eur(o["ziel_eur"]), o.get("glatt_bis")))
+    if str(cfg.get("modus")) != "live":
+        steps = ["PAPIERMODUS: keine echte Order. Nach dem Ja: ticket.py papier --index N --kurs PREIS"]
+    return steps
+
+
+def render(i, o, st, verdict, cfg):
+    lines = ["Ticket %d: %s" % (i, plain(o))]
+    if o["side"] == "buy":
+        if o.get("stop_eur"):
+            lines.append("  Stop-Loss danach %s, Ziel %s, glatt bis %s Uhr" % (
+                B.eur(o["stop_eur"]), B.eur(o.get("ziel_eur")), o.get("glatt_bis")))
+        if o.get("max_verlust_eur") is not None:
+            lines.append("  Max-Verlust am Stop ca. %s inkl. %s Gebuehren (kann bei Kursluecken schlechter fuellen)"
+                         % (B.eur(o["max_verlust_eur"]), B.eur(o.get("gebuehren_eur"))))
+    lines.append("  Status: %s" % st)
+    for w in (verdict or {}).get("warnungen", []):
+        lines.append("  Hinweis: %s" % w)
+    if st.startswith(("BEREIT", "FREIGEGEBEN")):
+        for n, s in enumerate(mcp_steps(o, cfg), 1):
+            lines.append("  %d) %s" % (n, s))
+    return "\n".join(lines)
+
+
+def log(state, now, **rec):
+    rec.update(datum=B.berlin_day(now).isoformat(), zeit=B.fmt_berlin(now, True))
+    state.setdefault("log", []).append(rec)
+    return rec
+
+
+def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=None):
+    """Bucht eine Ausfuehrung in portfolio.json; ein Verkauf schreibt den Trade ins Journal."""
+    pf = B.read_json(os.path.join(d, "portfolio.json")) or {"cash_eur": cfg["budget_eur"], "bestand": {}}
+    pf.setdefault("bestand", {})
+    fee = B.ordergebuehr(venue, qty * price, cfg.get("preismodell"), cfg.get("gebuehren"))
+    pos = pf["bestand"].get(symbol, {"stueck": 0, "einstand_eur": 0.0, "kaufgebuehren_eur": 0.0})
+    result = None
+    if side == "buy":
+        total = pos["stueck"] * pos["einstand_eur"] + qty * price
+        pos["stueck"] += qty
+        pos["einstand_eur"] = round(total / pos["stueck"], 4)
+        pos["kaufgebuehren_eur"] = round(pos.get("kaufgebuehren_eur", 0) + fee, 2)
+        pos["art"] = art
+        pf["cash_eur"] = round(pf["cash_eur"] - qty * price - fee, 2)
+        pf["bestand"][symbol] = pos
+    else:
+        if qty > pos["stueck"]:
+            raise B.BoersenFehler("Verkauf %d > Bestand %d" % (qty, pos["stueck"]))
+        share = qty / float(pos["stueck"])
+        buy_fee = round(pos.get("kaufgebuehren_eur", 0) * share, 2)
+        result = round(qty * (price - pos["einstand_eur"]) - fee - buy_fee, 2)
+        pos["stueck"] -= qty
+        pos["kaufgebuehren_eur"] = round(pos.get("kaufgebuehren_eur", 0) - buy_fee, 2)
+        pf["cash_eur"] = round(pf["cash_eur"] + qty * price - fee, 2)
+        if pos["stueck"] == 0:
+            pf["bestand"].pop(symbol, None)
+        else:
+            pf["bestand"][symbol] = pos
+        jpath = os.path.join(d, "journal.json")
+        journal = B.read_json(jpath, {"trades": []})
+        journal["trades"].append({"datum": B.berlin_day(now).isoformat(), "symbol": symbol, "art": pos.get("art", art),
+                                  "stueck": qty, "kauf_eur": pos["einstand_eur"], "verkauf_eur": price,
+                                  "gebuehren_eur": round(fee + buy_fee, 2), "ergebnis_eur": result})
+        B.write_json(jpath, journal)
+    B.write_json(os.path.join(d, "portfolio.json"), pf)
+    return fee, result, pf
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="Order-Tickets fuer Scalable Capital")
+    p.add_argument("cmd", choices=["show", "approve", "result", "fill", "papier", "stop", "flatten", "log"])
+    p.add_argument("--index", type=int)
+    p.add_argument("--reply")
+    p.add_argument("--status", choices=["platziert", "ausgefuehrt", "fehlgeschlagen", "storniert"])
+    p.add_argument("--order-id")
+    p.add_argument("--symbol")
+    p.add_argument("--side", choices=["buy", "sell"])
+    p.add_argument("--stueck", type=int)
+    p.add_argument("--kurs", type=float)
+    p.add_argument("--handelsplatz")
+    p.add_argument("--art", default="aktie", choices=["aktie", "etf", "sonstige"])
+    p.add_argument("--now")
+    p.add_argument("--trader-dir", default="trader")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    d = a.trader_dir
+    try:
+        now = B.parse_now(a.now)
+        day = B.berlin_day(now).isoformat()
+        cfg = B.load_config(os.path.join(d, "config.json"))
+        orders, risk, state = load(d)
+        spath = os.path.join(d, "state", "broker.json")
+
+        def pick():
+            if not a.index or not (1 <= a.index <= len(orders)):
+                raise B.BoersenFehler("--index 1..%d angeben" % len(orders))
+            return orders[a.index - 1]
+
+        if a.cmd == "show":
+            if not orders:
+                print("Keine Tickets in trader/orders.json")
+                return 1
+            out = []
+            for i, o in enumerate(orders, 1):
+                st, v = status_of(o, risk, state, day, now)
+                out.append({"index": i, "order": o, "status": st, "fingerprint": B.fingerprint(o),
+                            "klartext": plain(o), "mcp_ablauf": mcp_steps(o, cfg)})
+                if not a.json:
+                    print(render(i, o, st, v, cfg))
+            if a.json:
+                print(json.dumps(out, indent=2, ensure_ascii=False))
+            print("Modus: %s. %s" % ("LIVE" if cfg.get("modus") == "live" else "Papier", B.HINWEIS))
+            return 0
+        if a.cmd == "approve":
+            o = pick()
+            st, _ = status_of(o, risk, state, day, now)
+            if not st.startswith("BEREIT"):
+                raise B.BoersenFehler("Ticket %d ist nicht bereit: %s" % (a.index, st))
+            ok, why = parse_yes(a.reply, o, [x["symbol"] for x in orders])
+            log(state, now, symbol=o["symbol"], side=o["side"], stueck=o["stueck"], fingerprint=B.fingerprint(o),
+                status="freigegeben" if ok else "abgelehnt", antwort=a.reply, grund=why)
+            B.write_json(spath, state)
+            print(("FREIGEGEBEN: " if ok else "KEIN JA: ") + why)
+            return 0 if ok else 1
+        if a.cmd in ("result", "papier"):
+            o = pick()
+            fp = B.fingerprint(o)
+            recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp]
+            if not recs or recs[-1]["status"] != "freigegeben":
+                raise B.BoersenFehler("Ticket %d hat heute kein protokolliertes Ja" % a.index)
+            if not risk_fresh(risk, now):
+                raise B.BoersenFehler("Risikopruefung aelter als %d Minuten: scalable-risiko neu laufen lassen" % FRISCH_MIN)
+            if a.cmd == "papier":
+                if cfg.get("modus") == "live":
+                    raise B.BoersenFehler("modus ist live: papier gibt es nur im Papiermodus")
+                if a.kurs is None:
+                    raise B.BoersenFehler("papier braucht --kurs")
+                status, qty, price = "ausgefuehrt", o["stueck"], a.kurs
+            else:
+                if not a.status:
+                    raise B.BoersenFehler("result braucht --status")
+                status, qty, price = a.status, a.stueck, a.kurs
+            rec = log(state, now, symbol=o["symbol"], side=o["side"], stueck=o["stueck"], fingerprint=fp,
+                      status=status, order_id=a.order_id or ("PAPIER" if a.cmd == "papier" else None),
+                      max_verlust_eur=o.get("max_verlust_eur"))
+            if status == "ausgefuehrt" and qty and price:
+                fee, res, _ = apply_fill(d, cfg, o["symbol"], o["side"], qty, price, o["handelsplatz"], now, a.art)
+                rec.update(ausgefuehrt_stueck=qty, ausgefuehrt_kurs=price, gebuehr_eur=fee)
+                if res is not None:
+                    log(state, now, symbol=o["symbol"], side="sell", status="geschlossen", ergebnis_eur=res)
+            B.write_json(spath, state)
+            print("%s: %s" % (status.upper(), plain(o)))
+            return 0
+        if a.cmd == "fill":
+            if not (a.symbol and a.side and a.stueck and a.kurs is not None):
+                raise B.BoersenFehler("fill braucht --symbol --side --stueck --kurs")
+            sym = a.symbol.upper()
+            venue = a.handelsplatz or B.venue_for(sym, cfg)
+            fee, res, _ = apply_fill(d, cfg, sym, a.side, a.stueck, a.kurs, venue, now, a.art)
+            log(state, now, symbol=sym, side=a.side, stueck=a.stueck, status="fill", kurs=a.kurs, gebuehr_eur=fee)
+            if res is not None:
+                for r in B.today_records(state, day):
+                    if r.get("symbol") == sym and r.get("side") == "buy":
+                        r["geschlossen"] = True
+                log(state, now, symbol=sym, side="sell", status="geschlossen", ergebnis_eur=res)
+            B.write_json(spath, state)
+            print("Gebucht: %s %d %s zu %s (Gebuehr %s)%s" % (
+                "Kauf" if a.side == "buy" else "Verkauf", a.stueck, sym, B.eur(a.kurs), B.eur(fee),
+                "" if res is None else ", Ergebnis %s nach Gebuehren, vor Steuern" % B.eur(res)))
+            return 0
+        if a.cmd in ("stop", "flatten"):
+            if not a.symbol:
+                raise B.BoersenFehler("--symbol angeben")
+            sym = a.symbol.upper()
+            pf = B.read_json(os.path.join(d, "portfolio.json"), {}) or {}
+            pos = (pf.get("bestand") or {}).get(sym)
+            if not pos:
+                raise B.BoersenFehler("Kein Bestand in %s" % sym)
+            plan_order = next((o for o in orders if o["symbol"] == sym and o["side"] == "buy"), {})
+            venue = a.handelsplatz or plan_order.get("handelsplatz") or B.venue_for(sym, cfg)
+            if a.cmd == "stop":
+                stop = plan_order.get("stop_eur")
+                if not stop:
+                    raise B.BoersenFehler("Kein Stop im Kauf-Ticket fuer %s" % sym)
+                new = {"symbol": sym, "side": "sell", "stueck": int(pos["stueck"]), "ordertyp": "stop",
+                       "stop_preis_eur": stop, "limit_eur": None, "stop_eur": None, "handelsplatz": venue,
+                       "gueltig": "heute", "zweck": "Stop-Loss"}
+            else:
+                new = {"symbol": sym, "side": "sell", "stueck": int(pos["stueck"]), "ordertyp": "market",
+                       "limit_eur": None, "stop_eur": None, "handelsplatz": venue, "gueltig": "heute",
+                       "zweck": "Glattstellen (vorher offenen Stop-Loss bei Scalable mit cancel_order loeschen)"}
+            B.write_json(os.path.join(d, "orders.json"), {"erstellt_von": "scalable-order", "orders": [new]})
+            print("Neues Ticket in trader/orders.json: %s (%s). Jetzt scalable-risiko, dann show." % (plain(new), new["zweck"]))
+            return 0
+        if a.cmd == "log":
+            for r in state.get("log", [])[-30:]:
+                print("%s %s %s %s %s" % (r.get("zeit"), r.get("status"), r.get("side"), r.get("stueck", ""), r.get("symbol")))
+            return 0
+    except B.BoersenFehler as e:
+        print("Fehler: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
