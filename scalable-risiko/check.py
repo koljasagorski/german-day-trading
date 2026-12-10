@@ -44,7 +44,7 @@ def day_stats(state, day):
     open_risk = sum(r.get("max_verlust_eur", 0) for r in placed if not r.get("geschlossen"))
     orders = [r for r in recs if r.get("status") in ("platziert", "ausgefuehrt")]
     fps = {r.get("fingerprint") for r in orders}
-    return {"trades": len(placed), "orders": len(orders), "realisiert": realized,
+    return {"trades": len(placed), "orders": len(orders), "realisiert": realized, "reserviert": 0.0,
             "offenes_risiko": open_risk, "fingerprints": fps}
 
 
@@ -125,9 +125,9 @@ def check_order(o, cfg, portfolio, stats, now):
         block.append("Schon %d Orders heute (max_orders_pro_tag)" % stats["orders"])
     if B.fingerprint(o) in stats["fingerprints"]:
         block.append("Diese Order wurde heute schon platziert (Duplikat)")
-    cash = float((portfolio or {}).get("cash_eur", cfg["budget_eur"]))
+    cash = float((portfolio or {}).get("cash_eur", cfg["budget_eur"])) - stats.get("reserviert", 0.0)
     if volume + fees / 2 > cash * (1 - cfg["cash_puffer_pct"] / 100.0) + 0.005:
-        block.append("Volumen %s ueber Cash %s minus %s %% Puffer" % (B.eur(volume), B.eur(cash), cfg["cash_puffer_pct"]))
+        block.append("Volumen %s ueber freiem Cash %s minus %s %% Puffer" % (B.eur(volume), B.eur(cash), cfg["cash_puffer_pct"]))
     if volume > cfg["max_order_eur"] + 0.005:
         block.append("Volumen %s ueber max_order_eur %s" % (B.eur(volume), B.eur(cfg["max_order_eur"])))
     if volume > cfg["budget_eur"] * cfg["max_position_pct"] / 100.0 + 0.005:
@@ -156,9 +156,13 @@ def run(orders, cfg, portfolio, state, now):
             stats["trades"] += 1
             stats["orders"] += 1
             lim, st = o.get("limit_eur"), o.get("stop_eur")
+            if lim:
+                stats["reserviert"] += o["stueck"] * lim + B.ordergebuehr(o["handelsplatz"], o["stueck"] * lim,
+                                                                         cfg.get("preismodell"), cfg.get("gebuehren"))
             if lim and st:
                 stats["offenes_risiko"] += o["stueck"] * (lim - st) + B.roundtrip_gebuehr(o["handelsplatz"], o["stueck"] * lim, cfg)
-    return {"erstellt_von": "scalable-risiko", "datum": day, "zeit": B.fmt_berlin(now, True), "urteile": out}
+    return {"erstellt_von": "scalable-risiko", "datum": day, "zeit": B.fmt_berlin(now, True),
+            "zeit_utc": now.isoformat() + "Z", "urteile": out}
 
 
 def say(doc):

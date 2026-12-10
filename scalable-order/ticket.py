@@ -11,7 +11,7 @@
     python3 ticket.py log
 
 Ein Ticket ist BEREIT nur, wenn scalable-risiko genau diese Order (Fingerabdruck)
-heute mit PASS bewertet hat. Ein Ja gilt nur, wenn es mit "ja" beginnt, keine
+in den letzten 10 Minuten mit PASS bewertet hat; danach braucht es eine neue Pruefung. Ein Ja gilt nur, wenn es mit "ja" beginnt, keine
 Frage, keine Bedingung und keine andere Order nennt. Danach fuehrt Claude den
 Ablauf ueber Scalables MCP aus: preview_buy_order -> Kosten und Basisinformationen
 zeigen -> submit_buy_order (Scalable fragt die Bestaetigung selbst noch einmal ab).
@@ -83,7 +83,9 @@ def parse_yes(reply, order, other_symbols=()):
         nums.append(float(n.replace(".", "").replace(",", ".")) if "," in n else float(n))
     if nums:
         want = numbers(order)
-        if not any(abs(n - w) < 0.005 for n in nums for w in want):
+        wrong = [n for n in nums if not any(abs(n - w) < 0.005 for w in want)]
+        if wrong:
+            nums = wrong
             return False, "Die Antwort nennt %s, die Order lautet: %s" % (", ".join(B.zahl(n) for n in nums), plain(order))
     return True, "ausdrueckliches Ja fuer: %s" % plain(order)
 
@@ -95,7 +97,18 @@ def load(d):
     return orders, risk, state
 
 
-def status_of(o, risk, state, day):
+FRISCH_MIN = 10  # so alt darf ein PASS beim Ja und bei der Ausfuehrung hoechstens sein
+
+
+def risk_fresh(risk, now):
+    t = risk.get("zeit_utc")
+    if not t:
+        return False
+    age = now - B._ts(t)
+    return B.TD(0) <= age <= B.TD(minutes=FRISCH_MIN)
+
+
+def status_of(o, risk, state, day, now=None):
     fp = B.fingerprint(o)
     verdict = None
     if risk.get("datum") == day:
@@ -110,6 +123,8 @@ def status_of(o, risk, state, day):
         return "NICHT GEPRUEFT (erst scalable-risiko laufen lassen)", verdict
     if verdict["urteil"] != "PASS":
         return "BLOCKIERT: " + "; ".join(verdict["gruende"]), verdict
+    if now is not None and not risk_fresh(risk, now):
+        return "VERALTET (PASS aelter als %d Minuten: scalable-risiko neu laufen lassen)" % FRISCH_MIN, verdict
     if last == "freigegeben":
         return "FREIGEGEBEN (jetzt ueber Scalable ausfuehren)", verdict
     return "BEREIT (wartet auf dein Ja)", verdict
@@ -232,7 +247,7 @@ def main(argv=None):
                 return 1
             out = []
             for i, o in enumerate(orders, 1):
-                st, v = status_of(o, risk, state, day)
+                st, v = status_of(o, risk, state, day, now)
                 out.append({"index": i, "order": o, "status": st, "fingerprint": B.fingerprint(o),
                             "klartext": plain(o), "mcp_ablauf": mcp_steps(o, cfg)})
                 if not a.json:
@@ -243,7 +258,7 @@ def main(argv=None):
             return 0
         if a.cmd == "approve":
             o = pick()
-            st, _ = status_of(o, risk, state, day)
+            st, _ = status_of(o, risk, state, day, now)
             if not st.startswith("BEREIT"):
                 raise B.BoersenFehler("Ticket %d ist nicht bereit: %s" % (a.index, st))
             ok, why = parse_yes(a.reply, o, [x["symbol"] for x in orders])
@@ -258,6 +273,8 @@ def main(argv=None):
             recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp]
             if not recs or recs[-1]["status"] != "freigegeben":
                 raise B.BoersenFehler("Ticket %d hat heute kein protokolliertes Ja" % a.index)
+            if not risk_fresh(risk, now):
+                raise B.BoersenFehler("Risikopruefung aelter als %d Minuten: scalable-risiko neu laufen lassen" % FRISCH_MIN)
             if a.cmd == "papier":
                 if cfg.get("modus") == "live":
                     raise B.BoersenFehler("modus ist live: papier gibt es nur im Papiermodus")

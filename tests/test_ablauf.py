@@ -168,9 +168,24 @@ class Ablauf(unittest.TestCase):
         self.assertTrue(ticket.parse_yes("ja", o)[0])
         self.assertTrue(ticket.parse_yes("Ja, 36 Stück SAP.DE", o)[0])
         self.assertTrue(ticket.parse_yes("ja, Limit 101,00", o)[0])
-        for no in ("ok", "passt", "ja?", "ja, aber erst um 10", "ja alle", "ja, 31 Stück", "", "jein",
+        for no in ("ja, 36 Stück, Limit 150", "ok", "passt", "ja?", "ja, aber erst um 10", "ja alle", "ja, 31 Stück", "", "jein",
                    "ja, wenn der Kurs hält", "ja RHM.DE"):
             self.assertFalse(ticket.parse_yes(no, o, ["SAP.DE", "RHM.DE"])[0], no)
+
+    def test_cash_wird_ueber_mehrere_orders_reserviert(self):
+        o = {"symbol": "SAP.DE", "side": "buy", "stueck": 10, "ordertyp": "limit", "limit_eur": 300.0,
+             "stop_eur": 299.0, "ziel_eur": 303.0, "handelsplatz": "xetra"}
+        cfg = dict(B.load_config(), max_trades_pro_tag=5, max_position_pct=100)
+        doc = risk.run([o, dict(o, symbol="SIE.DE")], cfg, None, {}, B.parse_now(NOW))
+        self.assertEqual([v["urteil"] for v in doc["urteile"]], ["PASS", "BLOCK"])
+        self.assertIn("freiem Cash", doc["urteile"][1]["gruende"][0])
+
+    def test_alter_pass_reicht_nicht_fuer_das_ja(self):
+        self.plan_and_size()
+        run(risk, ["--now", NOW] + self.T)
+        code, out = run(ticket, ["approve", "--index", "1", "--reply", "ja", "--now", "2026-12-07 10:00"] + self.T)
+        self.assertEqual(code, 1)
+        self.assertIn("VERALTET", out)
 
     def test_ticket_ablauf_papier_bis_steuer(self):
         self.plan_and_size()
