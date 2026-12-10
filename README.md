@@ -119,7 +119,7 @@ Die Zahlen stammen aus den Offline-Tests dieses Repos, nicht aus echten Kursen.
 ## Papier-Routine: Wochen sammeln ohne dabeizusitzen
 
 Bevor echtes Geld fließt, braucht die Regel Wochen an Papiertrades. `/scalable-routine`
-sammelt sie allein: Eine geplante Aufgabe startet werktags um 17:40 Uhr, spielt den Tag
+sammelt sie allein: Eine geplante Aufgabe startet werktags gegen 18:15 Uhr, spielt den Tag
 Kerze für Kerze nach (Opening-Range-Breakout auf deutschen Titeln, Stop an der
 Range-Mitte, Ziel 2R, Stückzahl aus dem Max-Verlust, `scalable-risiko` prüft, Glattstellen
 um 17:20 Uhr) und schickt dir den Tagesbericht mit Trefferquote, R, Gebühren und Live-Check.
