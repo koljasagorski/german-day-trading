@@ -25,6 +25,7 @@ sie auch in der App klingeln, wenn der Rechner aus ist.
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -198,9 +199,115 @@ def turbo_alarme(o, cfg, plan):
     return new
 
 
+TAG_MIN = 480  # 09:15 bis 17:15 Uhr
+
+
+def takt(pos, plan, kurs, now, cfg):
+    """Pruefintervall fuer eine offene Position. Aktien: pruefen_aktie_min (15), Turbos:
+    pruefen_turbo_min (5), nah an Stop, Knock-out oder Glattstellzeit: pruefen_kritisch_min (2).
+    pos: Eintrag aus portfolio.json (Turbo mit basiswert, richtung, knockout, hebel),
+    plan: trader/plan.json zum Basiswert (oder {}), kurs: Kurs des Basiswerts (Aktie: der Aktie).
+    -> {"minuten", "stufe", "gruende", "aktionen", ...}"""
+    turbo = pos.get("instrument") == "turbo" or pos.get("knockout") is not None
+    base = pos.get("basiswert") or pos.get("symbol")
+    short = (pos.get("richtung") or plan.get("richtung")) == "short"
+    sgn = -1 if short else 1
+    m_aktie = float(cfg.get("pruefen_aktie_min", 15))
+    m_turbo = float(cfg.get("pruefen_turbo_min", 5))
+    m_krit = float(cfg.get("pruefen_kritisch_min", 2))
+    minuten, stufe = (m_turbo, "turbo") if turbo else (m_aktie, "aktie")
+    gruende, aktionen = [], []
+    out = {"symbol": pos.get("symbol"), "basiswert": base, "kurs": kurs, "turbo": turbo}
+
+    def eng(grund, m=m_krit, name="kritisch"):
+        nonlocal minuten, stufe
+        gruende.append(grund)
+        if m < minuten:
+            minuten, stufe = m, name
+
+    hebel = float(pos.get("hebel") or 0)
+    if turbo:
+        gruende.append("Knock-out-Produkt%s" % (", Hebel %s" % B.zahl(hebel, 1) if hebel else ""))
+        ko = pos.get("knockout")
+        if ko is not None and kurs:
+            ko_pct = sgn * (kurs - float(ko)) / kurs * 100
+            out["ko_abstand_pct"] = round(ko_pct, 2)
+            if ko_pct <= 0:
+                aktionen.append("KNOCK-OUT %s beruehrt (Basiswert %s, Schwelle %s): Bestand mit get_portfolio_holdings "
+                                "pruefen, offene Stop-Order mit cancel_order loeschen" % (pos.get("symbol"), B.zahl(kurs), B.zahl(ko)))
+            elif ko_pct < float(cfg.get("ko_kritisch_pct", 1.5)):
+                eng("Knock-out nur %s %% entfernt" % B.zahl(ko_pct, 1))
+    e, s0, t = plan.get("einstieg"), plan.get("stop"), plan.get("ziel")
+    if plan.get("symbol") == base and e is not None and s0 is not None and kurs:
+        e, s0 = float(e), float(s0)
+        r = abs(e - s0)
+        stop_order = pos.get("stop_eur")
+        nachgezogen = bool(stop_order and pos.get("stop_start_eur") and float(stop_order) > float(pos["stop_start_eur"]) + 1e-9)
+        stop_basis = e if nachgezogen else s0
+        pos_r = sgn * (kurs - e) / r
+        stop_r = sgn * (kurs - stop_basis) / r
+        out.update({"stand_r": round(pos_r, 2), "abstand_stop_r": round(stop_r, 2), "stop_nachgezogen": nachgezogen})
+        grenze = 0.5 if hebel >= 15 else 0.25
+        k = float(cfg.get("einstand_bei_r", 1.0) or 0)
+        if stop_r <= 0:
+            aktionen.append("STOP erreicht: mit get_trade_request_status bzw. list_portfolio_transactions pruefen, "
+                            "ob die Stop-Order ausgefuehrt wurde, dann scalable-order fill buchen")
+        elif stop_r < grenze:
+            eng("nur %sR bis zum Stop" % B.zahl(stop_r, 2))
+        elif not turbo and stop_r < 0.5:
+            eng("nur %sR bis zum Stop" % B.zahl(stop_r, 2), m_turbo, "eng")
+        if t is not None and sgn * (kurs - float(t)) >= 0:
+            aktionen.append("ZIEL %s erreicht: Stop-Order mit cancel_order loeschen, dann scalable-order flatten"
+                            % B.zahl(float(t)))
+        elif k and not nachgezogen and pos_r >= k:
+            aktionen.append("+%sR erreicht (%sR): Stop auf Einstand nachziehen (alte Stop-Order mit cancel_order "
+                            "loeschen, dann scalable-order nachziehen --symbol %s)" % (B.zahl(k, 1), B.zahl(pos_r, 2),
+                                                                                    pos.get("symbol")))
+        elif k and not nachgezogen and pos_r >= k - 0.25:
+            eng("kurz vor +%sR (%sR): gleich Stop nachziehen" % (B.zahl(k, 1), B.zahl(pos_r, 2)), m_turbo, "eng")
+    glatt = plan.get("glatt_bis") if plan.get("symbol") == base else None
+    glatt = glatt or B.fenster(base, cfg)["glatt_bis"]
+    rest = (B.zeit_utc(base, B.session_day(now, B.referenz(base)), glatt) - now).total_seconds() / 60.0
+    out["minuten_bis_glatt"] = round(rest)
+    if rest <= 0:
+        aktionen.append("GLATTSTELLEN: %s Uhr erreicht, offene Orders loeschen und verkaufen (scalable-order flatten)" % glatt)
+    elif rest <= 15:
+        eng("%d Minuten bis Glattstellen" % math.ceil(rest))
+    elif rest <= 30:
+        eng("%d Minuten bis Glattstellen" % math.ceil(rest), m_turbo, "eng")
+    if rest > 0:
+        minuten = min(minuten, max(1.0, math.ceil(rest)))
+    minuten = max(1, int(math.ceil(minuten)))
+    out.update({"minuten": minuten, "stufe": "jetzt handeln" if aktionen else stufe, "gruende": gruende,
+                "aktionen": aktionen, "naechste_pruefung": B.fmt_berlin(now + B.TD(minutes=minuten)),
+                "pruefungen_pro_tag": int(TAG_MIN // minuten)})
+    return out
+
+
+def say_takt(r):
+    lines = ["%s%s: naechste Pruefung in %d Min. (%s Uhr), Stufe %s" % (
+        r["symbol"], " (Turbo auf %s)" % r["basiswert"] if r["turbo"] else "", r["minuten"], r["naechste_pruefung"],
+        r["stufe"])]
+    info = []
+    if r.get("ko_abstand_pct") is not None:
+        info.append("Knock-out %s %% weg" % B.zahl(r["ko_abstand_pct"], 1))
+    if r.get("stand_r") is not None:
+        info.append("Stand %sR, Stop %sR weg%s" % (B.zahl(r["stand_r"], 2), B.zahl(r["abstand_stop_r"], 2),
+                                                 ", nachgezogen" if r.get("stop_nachgezogen") else ""))
+    info.append("%d Min. bis Glattstellen" % r["minuten_bis_glatt"])
+    lines.append("  " + "; ".join(info))
+    if r["gruende"]:
+        lines.append("  Warum: " + "; ".join(r["gruende"]))
+    for a in r["aktionen"]:
+        lines.append("  JETZT: " + a)
+    lines.append("  Bei diesem Takt ca. %d Pruefungen pro Handelstag (09:15-17:15)" % r["pruefungen_pro_tag"])
+    return "\n".join(lines)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Kursalarme")
-    p.add_argument("cmd", choices=["add", "check", "list", "remove", "scalable"])
+    p.add_argument("cmd", choices=["add", "check", "list", "remove", "scalable", "takt"])
+    p.add_argument("--kurs", type=float, help="takt: Kurs des Basiswerts (sonst aus trader/prices.json)")
     p.add_argument("--from-plan", action="store_true")
     p.add_argument("--symbol")
     p.add_argument("--typ", choices=TYPEN)
@@ -267,6 +374,33 @@ def main(argv=None):
             print("Zeitalarme kann Scalable nicht; die bleiben lokal (alarme.py check).")
             return 0
         now = B.parse_now(a.now)
+        if a.cmd == "takt":
+            pf = B.read_json(os.path.join(d, "portfolio.json"), {}) or {}
+            plan = B.read_json(os.path.join(d, "plan.json"), {}) or {}
+            prices = B.read_json(os.path.join(d, "prices.json"), {}) or {}
+            bestand = {k: dict(v, symbol=k) for k, v in (pf.get("bestand") or {}).items() if v.get("stueck")}
+            if a.symbol:
+                bestand = {k: v for k, v in bestand.items() if k.upper() == a.symbol.upper()}
+            if not bestand:
+                print("Keine offene Position: keine Ueberwachung noetig")
+                return 2
+            res = []
+            for pos in bestand.values():
+                base = pos.get("basiswert") or pos["symbol"]
+                kurs = a.kurs
+                if kurs is None:
+                    q = B.frischer_kurs(prices, base, now, float(cfg.get("kurs_max_alter_min", 15)))
+                    if not q:
+                        raise B.BoersenFehler("Kein frischer Kurs fuer %s: get_security_quote holen und in "
+                                              "trader/prices.json schreiben (oder --kurs)" % base)
+                    kurs = float(q["kurs"])
+                res.append(takt(pos, plan, kurs, now, cfg))
+            if a.json:
+                print(json.dumps({"positionen": res, "minuten": min(r["minuten"] for r in res)}, indent=2,
+                                 ensure_ascii=False))
+            else:
+                print("\n".join(say_takt(r) for r in res))
+            return 0
         syms = sorted({r["symbol"] for r in rules if r.get("symbol") and r["typ"] in KURS_TYPEN})
         ppath = os.path.join(d, "prices.json")
         prices = B.read_json(ppath, {}) or {}

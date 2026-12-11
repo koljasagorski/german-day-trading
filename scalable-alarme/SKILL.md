@@ -7,9 +7,11 @@ description: >-
   der Xetra-Eroeffnung. Legt Stop, Ziel und Glattstellen mit einem Befehl aus
   dem Plan an, klingelt jeden Alarm nur einmal, schreibt frische Kurse fuer
   scalable-budget und listet die Alarme als Vorlage fuer Scalables eigene
-  Preisalarme (create_price_alert). Verwenden bei "sag mir wenn", "Alarm bei",
-  "erinnere mich", "Preisalarm", "pruef die Alarme", nach einem Kauf.
-argument-hint: "[add|check|list|scalable]"
+  Preisalarme (create_price_alert). Sagt mit "takt", wann eine offene Position
+  das naechste Mal zu pruefen ist: Aktie 15 Minuten, Knock-out 5, eng 2.
+  Verwenden bei "sag mir wenn", "Alarm bei", "erinnere mich", "Preisalarm",
+  "pruef die Alarme", "ueberwachen", "wie oft pruefen", nach einem Kauf.
+argument-hint: "[add|check|takt|list|scalable]"
 ---
 
 # scalable-alarme
@@ -24,6 +26,7 @@ python3 "${CLAUDE_SKILL_DIR}/alarme.py" add --from-plan                         
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" add --symbol RHM.DE --typ ueber --wert 1850
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" add --typ zeit --wert 09:00 --notiz "Xetra-Eroeffnung"
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" check                                   # Exit 0 = Alarm, 2 = keiner
+python3 "${CLAUDE_SKILL_DIR}/alarme.py" takt                                    # naechste Pruefung in N Minuten
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" list
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" remove --id 3
 python3 "${CLAUDE_SKILL_DIR}/alarme.py" scalable                                # Vorlage fuer create_price_alert
@@ -61,6 +64,36 @@ Kursalarme klingeln einmal; Zeitalarme einmal pro Handelstag.
   `cancel_order` loeschen. Limit-Orders gelten bei Scalable sonst bis zu 360 Tage.
 - **GLATTSTELLEN**: wie ZIEL, egal wo der Kurs steht, und vorher alle offenen Orders
   des Titels loeschen. Ein Day-Trade geht nicht ueber Nacht.
+
+## Prueftakt: wie oft eine offene Position geprueft wird
+
+`takt` liest `trader/portfolio.json`, `trader/plan.json` und den Kurs des Basiswerts aus
+`trader/prices.json` (oder `--kurs`) und sagt, wann die naechste Pruefung faellig ist:
+
+| Stufe | Minuten | Wann |
+| --- | --- | --- |
+| aktie | 15 (`pruefen_aktie_min`) | offene Aktie, alles ruhig |
+| turbo | 5 (`pruefen_turbo_min`) | jeder offene Knock-out; Aktie unter 0,5R bis zum Stop, kurz vor +1R, 30 Min. vor Glattstellen |
+| kritisch | 2 (`pruefen_kritisch_min`) | Knock-out naeher als `ko_kritisch_pct` (1,5 %), unter 0,25R bis zum Stop (ab Hebel 15: 0,5R), 15 Min. vor Glattstellen |
+
+Der Takt endet nie hinter der Glattstellzeit. Zeilen mit **JETZT** sind sofort zu
+erledigen (Stop nachziehen ab +1R, Ziel, Stop erreicht, Knock-out beruehrt, Glattstellen).
+
+Ablauf je Pruefung, solange eine Position offen ist:
+
+1. `get_security_quote` fuer den Basiswert (bei Turbos auch fuer den Turbo), nach
+   `trader/prices.json` schreiben.
+2. `alarme.py check`, dann `alarme.py takt`.
+3. JETZT-Zeilen abarbeiten. Nach jedem Submit muss der Nutzer die Order in der
+   Scalable-App bestaetigen (rund 3 Minuten Zeit). Den Ausgang selbst mit
+   `get_trade_request_status` pruefen und nicht beim Nutzer nachfragen.
+4. Den naechsten Lauf in der genannten Minutenzahl planen (`/loop` ohne Intervall,
+   ScheduleWakeup oder eine Erinnerung). `takt` mit Exit 2 ("keine offene Position")
+   beendet die Ueberwachung.
+
+Kosten: Jede Pruefung ist ein Claude-Durchlauf. Ueber 09:15 bis 17:15 Uhr sind das 32
+Pruefungen im 15-Minuten-Takt, 96 im 5-Minuten-Takt, 240 im 2-Minuten-Takt. Der kurze
+Takt gilt nur, solange es eng ist; Scalables Preisalarme laufen kostenlos daneben.
 
 ## Doppelt halten: lokal und bei Scalable
 

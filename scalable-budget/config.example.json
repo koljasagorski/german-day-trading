@@ -50,5 +50,9 @@
   "max_hebel": 20,
   "kurs_pflicht_live": true,
   "max_limit_ueber_brief_pct": 2,
-  "market_kauf_erlaubt": false
+  "market_kauf_erlaubt": false,
+  "pruefen_aktie_min": 15,
+  "pruefen_turbo_min": 5,
+  "pruefen_kritisch_min": 2,
+  "ko_kritisch_pct": 1.5
 }
