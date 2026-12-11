@@ -167,6 +167,27 @@
       "kauf_um": "09:20",
       "verkauf_um": "13:40",
       "r": -0.87
+    },
+    {
+      "datum": "2026-12-11",
+      "symbol": "BEI.DE",
+      "art": "aktie",
+      "stueck": 47,
+      "kauf_eur": 79.4,
+      "verkauf_eur": 79.6002,
+      "gebuehren_eur": 3.98,
+      "ergebnis_eur": 5.43,
+      "risiko_eur": 34.53,
+      "modus": "papier",
+      "quelle": "scalable-routine",
+      "setup": "orb",
+      "handelsplatz": "xetra",
+      "stop_eur": 78.85,
+      "ziel_eur": 80.32,
+      "ausstieg": "glatt",
+      "kauf_um": "09:20",
+      "verkauf_um": "17:20",
+      "r": 0.16
     }
   ]
 }
