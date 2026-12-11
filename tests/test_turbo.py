@@ -248,3 +248,86 @@ class Isin(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Takt(unittest.TestCase):
+    """Pruefintervall: Aktien 15 Min., Knock-outs 5 Min., nah an Stop/Knock-out/Glattstellen 2 Min."""
+    PLAN = {"symbol": "SAP.DE", "richtung": "long", "einstieg": 100.8, "stop": 99.75, "ziel": 102.9,
+            "glatt_bis": "17:15"}
+    TURBO = {"symbol": "DE000HS0CAL1", "stueck": 410, "instrument": "turbo", "basiswert": "SAP.DE",
+             "richtung": "long", "knockout": 95.0, "hebel": 16.8, "stop_eur": 0.485, "stop_start_eur": 0.485}
+
+    def t(self, pos, kurs, now="2026-12-07 10:00", plan=None, **cfg):
+        return alarme.takt(pos, self.PLAN if plan is None else plan, kurs, B.parse_now(now), dict(B.load_config(), **cfg))
+
+    def test_aktie_15_turbo_5(self):
+        r = self.t({"symbol": "SAP.DE", "stueck": 10}, 100.9)
+        self.assertEqual((r["minuten"], r["stufe"], r["aktionen"]), (15, "aktie", []))
+        r = self.t(self.TURBO, 100.9)
+        self.assertEqual((r["minuten"], r["stufe"], r["pruefungen_pro_tag"]), (5, "turbo", 96))
+        self.assertAlmostEqual(r["ko_abstand_pct"], 5.85, places=2)
+
+    def test_eng_am_stop_mit_hebel(self):
+        # Hebel 16,8: unter 0,5R bis zum Stop wird es kritisch
+        r = self.t(self.TURBO, 100.2)
+        self.assertEqual((r["minuten"], r["stufe"]), (2, "kritisch"))
+        r = self.t(dict(self.TURBO, hebel=8), 100.2)
+        self.assertEqual(r["minuten"], 5)
+
+    def test_knockout_nah_und_beruehrt(self):
+        plan = dict(self.PLAN, stop=97.0, ziel=110.0)
+        r = self.t(dict(self.TURBO, knockout=99.5), 100.8, plan=plan)
+        self.assertEqual(r["minuten"], 2)
+        self.assertTrue(any("Knock-out nur" in g for g in r["gruende"]))
+        r = self.t(dict(self.TURBO, knockout=99.5), 99.4, plan=plan)
+        self.assertTrue(any("KNOCK-OUT" in a for a in r["aktionen"]))
+        self.assertEqual(r["stufe"], "jetzt handeln")
+
+    def test_short_put(self):
+        plan = {"symbol": "SAP.DE", "richtung": "short", "einstieg": 99.7, "stop": 100.5, "ziel": 98.1}
+        put = dict(self.TURBO, richtung="short", knockout=105.0, hebel=12)
+        r = self.t(put, 99.6, plan=plan)
+        self.assertEqual(r["minuten"], 5)
+        r = self.t(put, 98.9, plan=plan)
+        self.assertTrue(any("Stop auf Einstand" in a for a in r["aktionen"]))
+
+    def test_nachziehen_und_ziel(self):
+        r = self.t(self.TURBO, 101.6)  # 0,76R: kurz vor +1R
+        self.assertEqual(r["minuten"], 5)
+        self.assertTrue(any("kurz vor" in g for g in r["gruende"]))
+        r = self.t(self.TURBO, 101.9)
+        self.assertTrue(any("Stop auf Einstand" in a for a in r["aktionen"]))
+        r = self.t(dict(self.TURBO, stop_eur=0.61), 101.9)
+        self.assertEqual(r["aktionen"], [])
+        self.assertTrue(r["stop_nachgezogen"])
+        r = self.t(self.TURBO, 103.0)
+        self.assertTrue(any("ZIEL" in a for a in r["aktionen"]))
+
+    def test_glattstellen(self):
+        r = self.t({"symbol": "SAP.DE", "stueck": 10}, 100.9, now="2026-12-07 16:50")
+        self.assertEqual(r["minuten"], 5)
+        r = self.t(self.TURBO, 100.9, now="2026-12-07 17:05")
+        self.assertEqual((r["minuten"], r["stufe"]), (2, "kritisch"))
+        r = self.t(self.TURBO, 100.9, now="2026-12-07 17:14")
+        self.assertEqual(r["minuten"], 1)
+        r = self.t(self.TURBO, 100.9, now="2026-12-07 17:16")
+        self.assertTrue(any("GLATTSTELLEN" in a for a in r["aktionen"]))
+
+    def test_cli(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            T = ["--trader-dir", tmp]
+            self.assertEqual(run(alarme, ["takt", "--now", "2026-12-07 10:00"] + T)[0], 2)
+            B.write_json(os.path.join(tmp, "plan.json"), self.PLAN)
+            pos = {k: v for k, v in self.TURBO.items() if k != "symbol"}
+            B.write_json(os.path.join(tmp, "portfolio.json"), {"cash_eur": 10, "bestand": {"DE000HS0CAL1": pos}})
+            code, out = run(alarme, ["takt", "--now", "2026-12-07 10:00"] + T)
+            self.assertEqual(code, 1)
+            self.assertIn("get_security_quote", out)
+            B.write_json(os.path.join(tmp, "prices.json"),
+                         {"kurse": {"SAP.DE": {"kurs": 100.9, "zeit_utc": "2026-12-07T08:58:00Z"}}})
+            code, out = run(alarme, ["takt", "--now", "2026-12-07 10:00"] + T)
+            self.assertEqual(code, 0, out)
+            self.assertIn("naechste Pruefung in 5 Min. (10:05 Uhr)", out)
+        finally:
+            shutil.rmtree(tmp)

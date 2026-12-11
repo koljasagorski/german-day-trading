@@ -59,7 +59,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | `/scalable-budget` | Budget-Manager | Stückzahl in Euro aus Max-Verlust **inklusive Gebühren**, netto am Ziel nach Steuer |
 | `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Duplikate, Cash, Spread |
 | `/scalable-order` | Order-Ausführung | Klartext-Ticket, wörtlich geprüftes **„ja“**, Ablauf über Scalables MCP |
-| `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Vorlage für Scalables Preisalarme |
+| `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Prüftakt (Aktie 15, Knock-out 5, eng 2 Min.); Vorlage für Scalables Preisalarme |
 | `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
 | `/scalable-turbo` | Long/Short mit Hebel | Knock-out-Turbo zum Plan wählen (Call long, Put short), Abstand zur Schwelle, Hebel, Stückzahl inkl. Spread |
 | `/scalable-journal` | Journal | Trefferquote, Erwartung in Euro und R, Gebühren, Drawdown, Live-Check nach den Papierwochen |
@@ -322,6 +322,43 @@ erst die erste Vorschau, und eine Vorschau platziert nichts.
 | `ko_abstand_faktor` | 2.0 | Knock-out mindestens so viel mal weiter weg als der Stop |
 | `max_hebel` | 20 | höchster Hebel |
 
+### Offene Knock-outs öfter prüfen
+
+Ein Turbo mit Hebel 15 bewegt sich 15-mal so stark wie der Basiswert. Alle 15 Minuten
+zu schauen reicht dafür nicht. `alarme.py takt` sagt nach jeder Prüfung, wann die
+nächste fällig ist:
+
+| Stufe | Takt | Wann |
+| --- | --- | --- |
+| aktie | 15 Min. | offene Aktie, alles ruhig (`pruefen_aktie_min`) |
+| turbo | 5 Min. | jeder offene Knock-out (`pruefen_turbo_min`); Aktien unter 0,5R bis zum Stop, kurz vor +1R oder 30 Min. vor dem Glattstellen |
+| kritisch | 2 Min. | Knock-out näher als 1,5 % (`ko_kritisch_pct`), weniger als 0,25R bis zum Stop (ab Hebel 15: 0,5R), 15 Min. vor dem Glattstellen (`pruefen_kritisch_min`) |
+
+Jede Prüfung: `get_security_quote` für den Basiswert holen, in `trader/prices.json`
+schreiben, `alarme.py check` und `alarme.py takt` laufen lassen. `takt` meldet mit
+**JETZT**, was zu tun ist: Stop ab +1R auf Einstand nachziehen, Ziel erreicht, Stop
+erreicht, Knock-out berührt, Glattstellzeit erreicht. Den nächsten Lauf plant Claude mit
+dem genannten Takt (`/loop` ohne Intervall oder eine Erinnerung). Nach dem Glattstellen
+endet die Überwachung (`takt` meldet „keine offene Position“).
+
+Jede Order bei Scalable muss in der App bestätigt werden (etwa 3 Minuten Zeit). Danach
+prüft Claude den Status selbst mit `get_trade_request_status`, statt nachzufragen.
+
+**Was das kostet:** Jede Prüfung ist ein Claude-Durchlauf mit ein bis zwei
+Kursabfragen und zwei Skriptaufrufen. Über einen Handelstag (09:15 bis 17:15 Uhr) sind
+das 32 Prüfungen im 15-Minuten-Takt, 96 im 5-Minuten-Takt und 240, wenn es den ganzen
+Tag kritisch bliebe. Die Kosten steigen im selben Verhältnis: 5 Minuten kosten etwa das
+Dreifache von 15. Der 2-Minuten-Takt gilt nur, solange es eng ist. Gratis dazu: die
+Preisalarme in Scalable (`alarme.py scalable`, dann `create_price_alert`), die auf dem
+Handy klingeln, auch wenn gerade keine Prüfung läuft.
+
+| Schlüssel | Standard | Bedeutung |
+| --- | --- | --- |
+| `pruefen_aktie_min` | 15 | Takt für offene Aktien |
+| `pruefen_turbo_min` | 5 | Takt für offene Knock-outs |
+| `pruefen_kritisch_min` | 2 | Takt, wenn Stop, Knock-out oder Glattstellzeit nah sind |
+| `ko_kritisch_pct` | 1,5 | ab diesem Abstand zur Knock-out-Schwelle (in % des Basiswerts) kritisch |
+
 ## Die Werkzeuge
 
 Reines Python aus der Standardbibliothek. Alle Zeiten in Berliner Zeit, `--now` pinnt die Uhr
@@ -340,6 +377,7 @@ python3 scalable-budget/size.py --write                    # -> trader/orders.js
 python3 scalable-risiko/check.py                           # PASS / BLOCK
 python3 scalable-order/ticket.py show                      # Tickets, BEREIT oder nicht
 python3 scalable-alarme/alarme.py add --from-plan          # Stop, Ziel, +1R, Fensterende, Glattstellen
+python3 scalable-alarme/alarme.py takt                     # wann die nächste Prüfung fällig ist (Turbo 5 Min.)
 python3 scalable-steuer/steuer.py                          # Jahr nach Abgeltungsteuer
 python3 scalable-turbo/turbo.py kandidaten --datei K.json  # Turbo zum Plan -> trader/produkt.json
 python3 scalable-turbo/turbo.py order --write              # Turbo-Ticket -> trader/orders.json
@@ -371,7 +409,8 @@ cd tests && python3 -m unittest -v
 
 Die Tests laufen offline auf synthetischen, reproduzierbaren Kerzen (`tests/_load.py`)
 und prüfen Uhr und Zeitumstellung, Feiertage, Gebühren, Steuerformeln, die
-Ja-Prüfung, den ganzen Ablauf vom Scan bis zum Steuer-Journal und die Papier-Routine.
+Ja-Prüfung, den ganzen Ablauf vom Scan bis zum Steuer-Journal, den Prüftakt für offene
+Positionen und die Papier-Routine.
 `tests/test_sicherheit.py` prüft das Order-Tor: gesperrte Uhr, Verfall des Ja, Wechsel
 von Papier zu live, Fingerabdruck, Absagen, die mit „ja“ beginnen, Tageslimits bei
 später Ausführung, den Hook und den Turbo-Pfad. Nur die Tests dürfen die Uhr im Tor

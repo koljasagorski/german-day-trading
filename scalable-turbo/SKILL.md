@@ -53,6 +53,11 @@ Hilfeseite nicht: Das zeigt erst die erste Vorschau (eine Vorschau platziert nic
 3. `turbo.py kandidaten` bewertet und waehlt, `turbo.py order --write` rechnet die Stueckzahl.
 4. Weiter wie immer: scalable-zeitmaschine, scalable-risiko, scalable-order ("ja"),
    scalable-alarme.
+5. **Ueberwachen, solange der Turbo offen ist: alle 5 Minuten**, nicht alle 15. Nah am
+   Stop, an der Knock-out-Schwelle oder an der Glattstellzeit alle 2 Minuten.
+   `scalable-alarme takt` sagt nach jeder Pruefung, wann die naechste faellig ist und
+   was JETZT zu tun ist (Stop ab +1R auf Einstand nachziehen, Glattstellen). Ablauf und
+   Kosten je Pruefung: scalable-alarme, Abschnitt "Prueftakt".
 
 ## Die Rechnung
 

@@ -299,6 +299,7 @@ def apply_fill(d, cfg, symbol, side, qty, price, venue, now, art="aktie", state=
         pos["kaufgebuehren_eur"] = round(pos.get("kaufgebuehren_eur", 0) + fee, 2)
         pos["art"] = art
         pos.pop("stop_eur", None)
+        pos.pop("stop_start_eur", None)
         if risiko:
             pos["risiko_eur"] = round(pos.get("risiko_eur", 0) + float(risiko), 2)
         pf["cash_eur"] = round(pf["cash_eur"] - qty * price - fee, 2)
@@ -432,7 +433,7 @@ def main(argv=None):
                       status=status, order_id=a.order_id or ("PAPIER" if a.cmd == "papier" else None),
                       max_verlust_eur=o.get("max_verlust_eur"))
             if status == "ausgefuehrt" and qty and price:
-                extra = {k: o.get(k) for k in ("instrument", "partner", "basiswert", "richtung", "knockout", "emittent")}
+                extra = {k: o.get(k) for k in ("instrument", "partner", "basiswert", "richtung", "knockout", "emittent", "hebel")}
                 extra["handelsplatz"] = o["handelsplatz"]
                 fee, res, _ = apply_fill(d, cfg, o["symbol"], o["side"], qty, price, o["handelsplatz"], now,
                                          o.get("art") or a.art,
@@ -503,6 +504,8 @@ def main(argv=None):
                         r["wert"] = stop
                 if alerts:
                     B.write_json(apath, alerts)
+                if old is not None:
+                    pos.setdefault("stop_start_eur", float(old))
                 pos["stop_eur"] = stop
                 B.write_json(os.path.join(d, "portfolio.json"), pf)
                 B.write_json(os.path.join(d, "orders.json"), {"erstellt_von": "scalable-order", "orders": [new]})
@@ -514,6 +517,7 @@ def main(argv=None):
                 if not stop:
                     raise B.BoersenFehler("Kein Stop im Kauf-Ticket fuer %s" % sym)
                 pos["stop_eur"] = stop
+                pos.setdefault("stop_start_eur", stop)
                 B.write_json(os.path.join(d, "portfolio.json"), pf)
                 new = {"symbol": sym, "side": "sell", "stueck": int(pos["stueck"]), "ordertyp": "stop",
                        "stop_preis_eur": stop, "limit_eur": None, "stop_eur": None, "handelsplatz": venue,
