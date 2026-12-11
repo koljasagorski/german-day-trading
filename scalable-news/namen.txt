@@ -1,0 +1,57 @@
+# Suchnamen fuer den News-Monitor: Symbol | Name fuer Google News und Ad-hoc-Abgleich | SEC-CIK (nur US)
+# Fehlt ein Symbol, sucht news.py nach dem Kuerzel ohne Boersen-Endung.
+# Eigene Zeilen gehoeren nach trader/namen.txt (gleiches Format, geht vor).
+ADS.DE   | Adidas
+AIR.DE   | Airbus
+ALV.DE   | Allianz
+BAS.DE   | BASF
+BAYN.DE  | Bayer
+BEI.DE   | Beiersdorf
+BMW.DE   | BMW
+BNR.DE   | Brenntag
+CBK.DE   | Commerzbank
+CON.DE   | Continental
+DB1.DE   | Deutsche Börse
+DBK.DE   | Deutsche Bank
+DHL.DE   | DHL Group
+DTE.DE   | Deutsche Telekom
+DTG.DE   | Daimler Truck
+ENR.DE   | Siemens Energy
+EOAN.DE  | E.ON
+FME.DE   | Fresenius Medical Care
+FRE.DE   | Fresenius
+G1A.DE   | GEA Group
+G24.DE   | Scout24
+HEI.DE   | Heidelberg Materials
+HEN3.DE  | Henkel
+HNR1.DE  | Hannover Rück
+IFX.DE   | Infineon
+MBG.DE   | Mercedes-Benz
+MRK.DE   | Merck KGaA
+MTX.DE   | MTU Aero Engines
+MUV2.DE  | Munich Re
+P911.DE  | Porsche AG
+PAH3.DE  | Porsche SE
+QIA.DE   | Qiagen
+RHM.DE   | Rheinmetall
+RWE.DE   | RWE
+SAP.DE   | SAP
+SHL.DE   | Siemens Healthineers
+SIE.DE   | Siemens
+SRT3.DE  | Sartorius
+SY1.DE   | Symrise
+VNA.DE   | Vonovia
+VOW3.DE  | Volkswagen
+ZAL.DE   | Zalando
+AAPL     | Apple                | 320193
+MSFT     | Microsoft            | 789019
+NVDA     | Nvidia               | 1045810
+AMZN     | Amazon               | 1018724
+GOOGL    | Alphabet             | 1652044
+META     | Meta Platforms       | 1326801
+TSLA     | Tesla                | 1318605
+AMD      | AMD                  | 2488
+NFLX     | Netflix              | 1065280
+AVGO     | Broadcom             | 1730168
+PLTR     | Palantir             | 1321655
+JPM      | JPMorgan             | 19617

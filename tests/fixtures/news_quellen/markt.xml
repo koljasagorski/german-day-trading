@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>Markt (synthetisch)</title>
+<item><title>EZB senkt den Leitzins um 0,25 Punkte - Beispiel-Zeitung</title><link>https://example.com/m1</link><pubDate>Mon, 07 Dec 2026 12:45:00 GMT</pubDate><source url="https://example.com">Beispiel-Zeitung</source></item>
+<item><title>Neue Zoelle auf Autoimporte angekuendigt</title><link>https://example.com/m2</link><pubDate>Mon, 07 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Rezept der Woche</title><link>https://example.com/m3</link><pubDate>Mon, 07 Dec 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>
