@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:fn="http://www.finanznachrichten.de/service/rss"><channel><title>Ad-hoc (synthetisch)</title>
+<item><title>EQS-Adhoc: SAP SE: Vorlaeufige Zahlen zum vierten Quartal ueber Erwartung</title><link>https://example.com/h1</link><pubDate>2026-12-07T06:30:00Z</pubDate><fn:isin>XX0000000001</fn:isin></item>
+<item><title>EQS-Adhoc: Beispiel Holding AG: Gewinnwarnung fuer das Geschaeftsjahr</title><link>https://example.com/h2</link><pubDate>2026-12-07T07:15:00Z</pubDate><fn:isin>XX0000000002</fn:isin></item>
+<item><title>PTA-Adhoc: SAPPHIRE Mining AG: Kapitalerhoehung beschlossen</title><link>https://example.com/h3</link><pubDate>2026-12-07T07:20:00Z</pubDate><fn:isin>XX0000000003</fn:isin></item>
+</channel></rss>

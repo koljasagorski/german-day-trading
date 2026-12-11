@@ -44,7 +44,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | Kosten | keine | **Scalable-Gebühren** je Handelsplatz und Preismodell (FREE / PRIME+) in jeder Rechnung |
 | Ordertypen | Bracket mit Stop und Ziel | Scalable kennt **kein OCO**: Stop-Loss als Order, Ziel und Glattstellen als Alarm |
 | Steuern | Short-term gains, Wash Sales | **Abgeltungsteuer + Soli + KiSt**, Aktienverlusttopf, Teilfreistellung, Sparerpauschbetrag |
-| News | Yahoo + SEC 8-K | Yahoo (DE/EN) + Scalables `get_security_news`, Tags für **Ad-hoc**, Gewinnwarnung, Kapitalmaßnahme |
+| News | Yahoo + SEC 8-K | **Google News**, Yahoo, **SEC EDGAR** (8-K, Form 4, 13D/G), **Ad-hoc-Feed** (EQS, PTA), Scalables `get_security_news`, Zahlen-Termine und ein Marktüberblick mit EZB und Fed |
 | Regeln | PDT-Guard | entfällt, dafür Gebührenanteil-Grenze und Netto-Chance:Risiko |
 
 ## Die dreizehn Skills
@@ -52,7 +52,7 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | Befehl | Rolle | Was er tut |
 | --- | --- | --- |
 | `/scalable-scanner` | Chart-Scanner | Tages-Setups vor 09:00 Uhr, Opening-Range-Breakouts ab Xetra- bzw. NYSE-Eröffnung |
-| `/scalable-news` | News-Monitor | Schlagzeilen je Titel, markiert Ad-hoc, Zahlen, Prognose, Übernahme, Rating |
+| `/scalable-news` | News-Monitor | Meldungen je Titel (DE, EU, US) aus Google News, SEC, Ad-hoc-Feed, Yahoo und Scalable, Zahlen-Termine, `--markt` für die allgemeine Lage; markiert Ad-hoc, Zahlen, Prognose, Übernahme, Notenbank |
 | `/scalable-entry` | Einstiegs-Timer | Wartet Kerze für Kerze auf den ersten Schluss über dem Range-Hoch |
 | `/scalable-exit` | Ausstiegsplaner | Stop, Ziel (2R), Glattstellzeit, Umsetzung ohne OCO |
 | `/scalable-zeitmaschine` | Zeitmaschine | 10.000 Simulationen des restlichen Tages + dieselbe Regel an jedem der letzten 60 Tage, Urteil nach Gebühren |
@@ -368,7 +368,8 @@ Reines Python aus der Standardbibliothek. Alle Zeiten in Berliner Zeit, `--now` 
 python3 scalable-scanner/scan.py universum                 # Standard-Universum -> trader/universum.txt
 python3 scalable-scanner/scan.py daily                     # Tages-Setups -> trader/watchlist.json
 python3 scalable-scanner/scan.py orb                       # Opening-Range-Breakouts bis jetzt
-python3 scalable-news/news.py --tickers SAP.DE,RHM.DE      # Schlagzeilen mit Tags
+python3 scalable-news/news.py --tickers SAP.DE,NVDA        # Meldungen aus allen Quellen, mit Tags
+python3 scalable-news/news.py --markt                      # allgemeine Lage: Wirtschaft, EZB, Fed, Ad-hoc
 python3 scalable-entry/entry.py check SAP.DE               # warten / ausgelöst / abgelaufen
 python3 scalable-entry/entry.py check SAP.DE --richtung short  # Schluss unter dem Range-Tief
 python3 scalable-exit/exit.py plan --write                 # -> trader/plan.json
@@ -401,6 +402,32 @@ Standard 15 Minuten), sonst Yahoo Finance (inoffiziell, kann verzögert sein).
 `"quelle"` in `trader/config.json`: `auto` (Standard), `scalable` (nie Yahoo) oder
 `yahoo`. `--offline` liest beliebige Dateien im selben Format.
 
+### News-Quellen
+
+`scalable-news` fragt je Titel mehrere freie Quellen ab, ohne Bezahl-API. Fällt eine
+aus, laufen die anderen weiter. Gleiche Titel erscheinen einmal, die verbindlichere
+Quelle bleibt stehen.
+
+| Quelle | Für | Was |
+| --- | --- | --- |
+| Scalable `get_security_news` | alle | Claude speichert die Meldungen unter `trader/news/SYMBOL.json`, `--dateien trader/news` mischt sie dazu |
+| SEC EDGAR | US-Titel | Pflichtmeldungen: 8-K mit Item-Nummern (2.02 Zahlen, 5.02 Vorstand ...), 6-K, 10-Q/10-K, Form 4, 13D/13G, Emissionen |
+| Ad-hoc-Feed von finanznachrichten.de | DE/EU-Emittenten | EQS-, PTA-, IRW-Ad-hoc-Mitteilungen (Art. 17 MAR), Abgleich über den Firmennamen |
+| Google News | alle | alle Medien, nicht nur Finanzseiten; deutsch für `.DE`-Titel, englisch sonst (`--sprache beide`) |
+| Yahoo-Finance-RSS | alle | Finanzschlagzeilen je Symbol |
+| Alpha Vantage | US-Titel | nächste Quartalszahlen (`--tage 14`), vor Eröffnung oder nach Schluss |
+
+`--markt` zeigt die allgemeine Lage: Google News Wirtschaft (DE) und Business (US),
+tagesschau Wirtschaft, MarketWatch-Eilmeldungen, alle Ad-hoc-Meldungen, EZB und Fed,
+markiert nach Notenbank, Makro und Zöllen/Geopolitik. `--quellen sec,termine` wählt aus.
+
+Firmennamen für die Suche stehen in `scalable-news/namen.txt`; eigene Titel kommen
+nach `trader/namen.txt` (`ASML.AS | ASML` oder `ASML | ASML Holding | 937966` mit
+SEC-CIK). Optional: `SEC_KONTAKT="Name mail@beispiel.de"` (die SEC verlangt für ihre
+Tickerliste einen Kontakt, nötig nur für US-Titel ohne CIK in `namen.txt`) und
+`ALPHAVANTAGE_API_KEY` (kostenlos; ohne ihn gilt der Demo-Zugang). Für deutsche
+Titel gibt es keinen freien Termin-Kalender: Finanzkalender auf der IR-Seite.
+
 ## Tests
 
 ```bash
@@ -411,6 +438,8 @@ Die Tests laufen offline auf synthetischen, reproduzierbaren Kerzen (`tests/_loa
 und prüfen Uhr und Zeitumstellung, Feiertage, Gebühren, Steuerformeln, die
 Ja-Prüfung, den ganzen Ablauf vom Scan bis zum Steuer-Journal, den Prüftakt für offene
 Positionen und die Papier-Routine.
+`tests/test_news.py` prüft den News-Monitor mit allen Quellen gegen synthetische Feeds
+in `tests/fixtures/news_quellen` (Google News, SEC, Ad-hoc, Yahoo, Termine, Markt).
 `tests/test_sicherheit.py` prüft das Order-Tor: gesperrte Uhr, Verfall des Ja, Wechsel
 von Papier zu live, Fingerabdruck, Absagen, die mit „ja“ beginnen, Tageslimits bei
 später Ausführung, den Hook und den Turbo-Pfad. Nur die Tests dürfen die Uhr im Tor
@@ -421,7 +450,7 @@ pinnen (`SCALABLE_TRADER_TEST=1`).
 ```
 _gemeinsam/            boerse.py: Uhr, Kalender, Handelsplätze, Gebühren, Steuersatz, Kursdaten
 scalable-scanner/      SKILL.md, scan.py, universum.txt
-scalable-news/         SKILL.md, news.py
+scalable-news/         SKILL.md, news.py, namen.txt (Suchnamen, SEC-CIK)
 scalable-entry/        SKILL.md, entry.py
 scalable-exit/         SKILL.md, exit.py
 scalable-zeitmaschine/ SKILL.md, zeitmaschine.py
