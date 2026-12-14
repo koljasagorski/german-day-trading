@@ -3,6 +3,7 @@
 
     python3 ticket.py show                                   # alle Tickets, BEREIT oder nicht
     python3 ticket.py approve --index 1 --reply "ja"         # dein Ja, woertlich protokolliert
+    python3 ticket.py approve --index 1 --reply "ja" --ja-zeit 2026-12-14T09:41:07Z   # live: Pflicht
     python3 ticket.py result --index 1 --status platziert --order-id ABC123
     python3 ticket.py fill --symbol SAP.DE --side buy --stueck 9 --kurs 245.40
     python3 ticket.py papier --index 1 --kurs 245.40          # Papiermodus: simulierte Ausfuehrung
@@ -18,7 +19,8 @@ Ein Ticket ist BEREIT nur, wenn scalable-risiko genau diese Order (Fingerabdruck
 in den letzten 10 Minuten mit PASS bewertet hat; danach braucht es eine neue Pruefung.
 Ein Ja gilt nur, wenn es mit "ja" beginnt und sonst nichts sagt, was nicht zur Order
 passt. Es gilt 10 Minuten, nur fuer den PASS, zu dem es gegeben wurde, und nur im
-Modus (Papier oder live), in dem es gegeben wurde. Die Uhr laesst sich hier nicht
+Modus (Papier oder live), in dem es gegeben wurde. Im Modus live zaehlt ein Ja nur,
+wenn es NACH dem gezeigten Ticket geschickt wurde (--ja-zeit, Zeitstempel der Nachricht). Die Uhr laesst sich hier nicht
 pinnen. Danach fuehrt Claude den
 Ablauf ueber Scalables MCP aus: preview_buy_order -> Kosten und Basisinformationen
 zeigen -> submit_buy_order (Scalable fragt die Bestaetigung selbst noch einmal ab).
@@ -172,7 +174,7 @@ def status_of(o, risk, state, day, now=None, cfg=None):
         for v in risk.get("urteile", []):
             if v.get("fingerprint") == fp:
                 verdict = v
-    recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp]
+    recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp and r.get("status") != "gezeigt"]
     last = recs[-1]["status"] if recs else None
     if last in ("platziert", "ausgefuehrt"):
         return "ERLEDIGT (%s)" % last, verdict
@@ -191,6 +193,31 @@ def status_of(o, risk, state, day, now=None, cfg=None):
                 else "FREIGEGEBEN (Papiermodus: mit ticket.py papier simulieren, keine echte Order)", verdict
         return "BEREIT (wartet auf ein neues Ja: %s)" % why, verdict
     return "BEREIT (wartet auf dein Ja)", verdict
+
+
+def ja_nach_ticket(o, risk, state, day, cfg, ja_zeit):
+    """Kam das Ja NACH dem gezeigten Ticket? -> (ok, grund oder ""). Am 14.12.2026 kam das "ja" dreimal
+    2-4 Sekunden vor der Order-Uebersicht: so ein Ja bestaetigt nichts, was der Nutzer gelesen hat.
+    Im Modus live ist --ja-zeit Pflicht (Zeitstempel der Nachricht des Nutzers)."""
+    live = B.modus(cfg) == "live"
+    if not ja_zeit:
+        if live:
+            return False, "im Modus live fehlt --ja-zeit (Zeitstempel der Ja-Nachricht des Nutzers)"
+        return True, ""
+    fp = B.fingerprint(o)
+    shown = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp and r.get("status") == "gezeigt"
+             and r.get("pass_zeit_utc") == risk.get("zeit_utc")]
+    if not shown:
+        return False, "das Ticket wurde zu dieser Risikopruefung noch nicht gezeigt (erst ticket.py show)"
+    try:
+        ja = B._ts(ja_zeit)
+    except (TypeError, ValueError):
+        return False, "--ja-zeit %r ist kein Zeitstempel" % ja_zeit
+    zeigt = B._ts(shown[-1]["zeit_utc"])
+    if ja <= zeigt:
+        return False, ("das Ja (%s UTC) kam vor oder mit dem Ticket (%s UTC): Ticket lesen lassen und neu fragen"
+                       % (ja.strftime("%H:%M:%S"), zeigt.strftime("%H:%M:%S")))
+    return True, ""
 
 
 def live_bestaetigt(state):
@@ -336,6 +363,7 @@ def main(argv=None):
     p.add_argument("cmd", choices=["show", "approve", "result", "fill", "papier", "stop", "flatten", "nachziehen", "isin", "live", "log"])
     p.add_argument("--index", type=int)
     p.add_argument("--reply")
+    p.add_argument("--ja-zeit", help="approve: wann der Nutzer sein Ja geschickt hat (UTC, ISO), im Modus live Pflicht")
     p.add_argument("--status", choices=["platziert", "ausgefuehrt", "fehlgeschlagen", "storniert"])
     p.add_argument("--order-id")
     p.add_argument("--symbol")
@@ -369,12 +397,20 @@ def main(argv=None):
                 print("Keine Tickets in trader/orders.json")
                 return 1
             out = []
+            gezeigt = False
             for i, o in enumerate(orders, 1):
                 st, v = status_of(o, risk, state, day, now, cfg)
+                if st.startswith("BEREIT"):
+                    # Ab jetzt zaehlt ein Ja; eines, das vorher geschrieben wurde, nicht (ticket.py approve --ja-zeit)
+                    log(state, now, symbol=o["symbol"], side=o["side"], stueck=o["stueck"], fingerprint=B.fingerprint(o),
+                        status="gezeigt", pass_zeit_utc=risk.get("zeit_utc"), modus=B.modus(cfg))
+                    gezeigt = True
                 out.append({"index": i, "order": o, "status": st, "fingerprint": B.fingerprint(o),
                             "klartext": plain(o), "mcp_ablauf": mcp_steps(o, cfg)})
                 if not a.json:
                     print(render(i, o, st, v, cfg))
+            if gezeigt:
+                B.write_json(spath, state)
             if a.json:
                 print(json.dumps(out, indent=2, ensure_ascii=False))
             print("Modus: %s. %s" % ("LIVE" if cfg.get("modus") == "live" else "Papier", B.HINWEIS))
@@ -396,6 +432,9 @@ def main(argv=None):
                                       % (a.index, a.index))
             others = [x["symbol"] for x in orders] + [x["isin"] for x in orders if x.get("isin")]
             ok, why = parse_yes(a.reply, o, [x for x in others if x not in (o["symbol"], o.get("isin"))] + [o["symbol"]])
+            if ok:
+                ok, why2 = ja_nach_ticket(o, risk, state, day, cfg, a.ja_zeit)
+                why = why2 or why
             log(state, now, symbol=o["symbol"], side=o["side"], stueck=o["stueck"], fingerprint=B.fingerprint(o),
                 status="freigegeben" if ok else "abgelehnt", antwort=a.reply, grund=why, modus=B.modus(cfg),
                 pass_zeit_utc=risk.get("zeit_utc"))
@@ -405,7 +444,7 @@ def main(argv=None):
         if a.cmd in ("result", "papier"):
             o = pick()
             fp = B.fingerprint(o)
-            recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp]
+            recs = [r for r in B.today_records(state, day) if r.get("fingerprint") == fp and r.get("status") != "gezeigt"]
             ja = next((r for r in reversed(recs) if r["status"] in ("freigegeben", "abgelehnt")), None)
             if not ja or ja["status"] != "freigegeben" or not recs or recs[-1]["status"] not in ("freigegeben", "platziert"):
                 raise B.BoersenFehler("Ticket %d hat heute kein protokolliertes Ja" % a.index)

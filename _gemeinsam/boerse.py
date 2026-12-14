@@ -454,11 +454,24 @@ DEFAULT_CONFIG = {
     "kurs_pflicht_live": True,
     "max_limit_ueber_brief_pct": 2,
     "market_kauf_erlaubt": False,
-    "pruefen_aktie_min": 15,
-    "pruefen_turbo_min": 5,
-    "pruefen_kritisch_min": 2,
+    "pruefen_aktie_min": 60,
+    "pruefen_turbo_min": 60,
+    "pruefen_kritisch_min": 30,
     "ko_kritisch_pct": 1.5,
+    # Version 1.6: Lehren aus dem Live-Tag am 14.12.2026
+    "ko_min_abstand_pct": 1.5,
+    "max_verlusttrades_pro_tag": 2,
+    "min_konto_live_eur": 50,
+    "einstieg_spaetestens_berlin": "21:30",
+    "termin_sperre_vor_min": 30,
+    "termin_sperre_nach_min": 15,
+    "signal_max_alter_min": 15,
 }
+
+# Harte Grenzen: gelten auch, wenn die Config hoeher steht (keine Ausnahme auf Zuruf im Chat)
+HEBEL_HART = 50
+KO_ABSTAND_HART_PCT = 1.5
+GEBUEHREN_ANTEIL_HART_PCT = 20
 
 
 def load_config(path="trader/config.json"):

@@ -67,7 +67,7 @@ class Basis(unittest.TestCase):
         short = os.path.join(self.tmp, "short")
         os.makedirs(short)
         B.write_json(os.path.join(short, "SAP.DE.json"), intraday("SAP.DE", today=SAP_SHORT))
-        code, out = run(entry, ["check", "SAP.DE", "--richtung", "short", "--offline", short, "--now", NOW] + self.T)
+        code, out = run(entry, ["check", "SAP.DE", "--richtung", "short", "--offline", short, "--now", "2026-12-07 09:30"] + self.T)
         self.assertEqual(code, 0, out)
         code, out = run(exit_, ["plan", "--write", "--now", NOW] + self.T)
         self.assertEqual(code, 0, out)
@@ -257,8 +257,20 @@ class Takt(unittest.TestCase):
     TURBO = {"symbol": "DE000HS0CAL1", "stueck": 410, "instrument": "turbo", "basiswert": "SAP.DE",
              "richtung": "long", "knockout": 95.0, "hebel": 16.8, "stop_eur": 0.485, "stop_start_eur": 0.485}
 
+    # Die Logik wird mit dem alten, engen Takt geprueft; die Standardwerte seit 1.6 prueft test_standard_takt_v16
+    ALT = {"pruefen_aktie_min": 15, "pruefen_turbo_min": 5, "pruefen_kritisch_min": 2}
+
     def t(self, pos, kurs, now="2026-12-07 10:00", plan=None, **cfg):
-        return alarme.takt(pos, self.PLAN if plan is None else plan, kurs, B.parse_now(now), dict(B.load_config(), **cfg))
+        return alarme.takt(pos, self.PLAN if plan is None else plan, kurs, B.parse_now(now),
+                           dict(B.load_config(), **dict(self.ALT, **cfg)))
+
+    def test_standard_takt_v16(self):
+        r = alarme.takt({"symbol": "SAP.DE", "stueck": 10}, self.PLAN, 100.9, B.parse_now("2026-12-07 10:00"), B.load_config())
+        self.assertEqual(r["minuten"], 60)
+        r = alarme.takt(self.TURBO, self.PLAN, 100.9, B.parse_now("2026-12-07 10:00"), B.load_config())
+        self.assertEqual(r["minuten"], 60)
+        r = alarme.takt(self.TURBO, self.PLAN, 100.2, B.parse_now("2026-12-07 10:00"), B.load_config())
+        self.assertEqual((r["minuten"], r["stufe"]), (30, "kritisch"))
 
     def test_aktie_15_turbo_5(self):
         r = self.t({"symbol": "SAP.DE", "stueck": 10}, 100.9)
@@ -318,6 +330,7 @@ class Takt(unittest.TestCase):
         try:
             T = ["--trader-dir", tmp]
             self.assertEqual(run(alarme, ["takt", "--now", "2026-12-07 10:00"] + T)[0], 2)
+            B.write_json(os.path.join(tmp, "config.json"), self.ALT)
             B.write_json(os.path.join(tmp, "plan.json"), self.PLAN)
             pos = {k: v for k, v in self.TURBO.items() if k != "symbol"}
             B.write_json(os.path.join(tmp, "portfolio.json"), {"cash_eur": 10, "bestand": {"DE000HS0CAL1": pos}})

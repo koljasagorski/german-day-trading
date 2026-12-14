@@ -51,8 +51,15 @@
   "kurs_pflicht_live": true,
   "max_limit_ueber_brief_pct": 2,
   "market_kauf_erlaubt": false,
-  "pruefen_aktie_min": 15,
-  "pruefen_turbo_min": 5,
-  "pruefen_kritisch_min": 2,
-  "ko_kritisch_pct": 1.5
+  "pruefen_aktie_min": 60,
+  "pruefen_turbo_min": 60,
+  "pruefen_kritisch_min": 30,
+  "ko_kritisch_pct": 1.5,
+  "ko_min_abstand_pct": 1.5,
+  "max_verlusttrades_pro_tag": 2,
+  "min_konto_live_eur": 50,
+  "einstieg_spaetestens_berlin": "21:30",
+  "termin_sperre_vor_min": 30,
+  "termin_sperre_nach_min": 15,
+  "signal_max_alter_min": 15
 }

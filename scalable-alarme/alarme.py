@@ -203,8 +203,10 @@ TAG_MIN = 480  # 09:15 bis 17:15 Uhr
 
 
 def takt(pos, plan, kurs, now, cfg):
-    """Pruefintervall fuer eine offene Position. Aktien: pruefen_aktie_min (15), Turbos:
-    pruefen_turbo_min (5), nah an Stop, Knock-out oder Glattstellzeit: pruefen_kritisch_min (2).
+    """Pruefintervall fuer eine offene Position. Aktien: pruefen_aktie_min (60), Turbos:
+    pruefen_turbo_min (60), nah an Stop, Knock-out oder Glattstellzeit: pruefen_kritisch_min (30).
+    Den Schutz liefern Stop-Order und Preisalarm bei Scalable, nicht das Nachschauen: jeder
+    Check kostet Rechenzeit, die bei kleinen Konten mehr kostet als der Trade bringt.
     pos: Eintrag aus portfolio.json (Turbo mit basiswert, richtung, knockout, hebel),
     plan: trader/plan.json zum Basiswert (oder {}), kurs: Kurs des Basiswerts (Aktie: der Aktie).
     -> {"minuten", "stufe", "gruende", "aktionen", ...}"""
@@ -212,9 +214,9 @@ def takt(pos, plan, kurs, now, cfg):
     base = pos.get("basiswert") or pos.get("symbol")
     short = (pos.get("richtung") or plan.get("richtung")) == "short"
     sgn = -1 if short else 1
-    m_aktie = float(cfg.get("pruefen_aktie_min", 15))
-    m_turbo = float(cfg.get("pruefen_turbo_min", 5))
-    m_krit = float(cfg.get("pruefen_kritisch_min", 2))
+    m_aktie = float(cfg.get("pruefen_aktie_min", 60))
+    m_turbo = float(cfg.get("pruefen_turbo_min", 60))
+    m_krit = float(cfg.get("pruefen_kritisch_min", 30))
     minuten, stufe = (m_turbo, "turbo") if turbo else (m_aktie, "aktie")
     gruende, aktionen = [], []
     out = {"symbol": pos.get("symbol"), "basiswert": base, "kurs": kurs, "turbo": turbo}
