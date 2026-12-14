@@ -24,14 +24,24 @@ Einstieg (Kauf) wird blockiert, wenn:
     (kurs_pflicht_live) oder das Limit mehr als max_limit_ueber_brief_pct (2 %)
     ueber dem Brief liegt
   - es ein Market-Kauf ist (market_kauf_erlaubt ist aus: Scalable fuellt bis 4 % ueber Brief)
-Warnungen: Gebuehrenanteil hoch, Volumen unter min_order_eur, US-Kurs aus
+  - die Gebuehren mehr als max_gebuehren_anteil_pct (20, hart 20) % des Verlusts
+    am Stop ausmachen; die Meldung nennt den Mindesteinsatz fuer diesen Stop-Abstand
+  - heute schon max_verlusttrades_pro_tag (2) Trades mit Verlust geschlossen wurden
+  - es nach einstieg_spaetestens_berlin (21:30) ist
+  - ein Termin aus trader/termine.json (Fed, EZB, US-Daten, Zahlen) in
+    termin_sperre_vor_min (30) Minuten ansteht oder vor weniger als
+    termin_sperre_nach_min (15) Minuten war
+  - im Modus live das Konto (Cash + Bestand) unter min_konto_live_eur (50) liegt
+Warnungen: Volumen unter min_order_eur, US-Kurs aus
 Umrechnung, ausserhalb der Referenz-Session (breiter Spread).
 
 Knock-out-Turbos (instrument "turbo", aus scalable-turbo) zusaetzlich BLOCK, wenn:
   - derivate_erlaubt nicht true ist
   - Typ und Richtung nicht passen (Call = long, Put = short)
   - die Knock-out-Schwelle nicht hinter dem Stop liegt oder naeher als
-    ko_abstand_faktor (2) x Stop-Abstand, Hebel ueber max_hebel (20)
+    ko_abstand_faktor (2) x Stop-Abstand, Hebel ueber max_hebel (20, hart 50)
+  - die Knock-out-Schwelle naeher als ko_min_abstand_pct (1,5, hart 1,5) % am
+    Basiswert liegt
   - der Produktkurs aelter als kurs_max_alter_min ist
 Uhr, Fenster und Waehrung richten sich dann nach dem Basiswert.
 
@@ -69,9 +79,11 @@ def day_stats(state, day):
             orders.append(r)
     placed = [r for r in orders if r.get("side") == "buy"]
     realized = sum(r.get("ergebnis_eur", 0) for r in recs if r.get("status") == "geschlossen")
+    losers = sum(1 for r in recs if r.get("status") == "geschlossen" and (r.get("ergebnis_eur") or 0) < 0)
     open_risk = sum(r.get("max_verlust_eur") or 0 for r in placed if not r.get("geschlossen"))
     fps = {r.get("fingerprint") for r in orders if r.get("fingerprint")}
     return {"trades": len(placed), "orders": len(orders), "realisiert": realized, "reserviert": 0.0,
+            "verlusttrades": losers,
             "offenes_risiko": open_risk, "fingerprints": fps}
 
 
@@ -104,6 +116,44 @@ def spread_check(o, qty, limit, loss, cfg, prices, now, block, warn):
             warn.append("Spread %s (%s) = %s %% des Verlusts am Stop" % (B.pct(sp, 2), B.eur(cost), B.zahl(share, 0)))
 
 
+def max_hebel(cfg):
+    return min(float(cfg.get("max_hebel", 20)), float(B.HEBEL_HART))
+
+
+def ko_min_pct(cfg):
+    return max(float(cfg.get("ko_min_abstand_pct", B.KO_ABSTAND_HART_PCT)), B.KO_ABSTAND_HART_PCT)
+
+
+def gebuehren_grenze(cfg):
+    return min(float(cfg.get("max_gebuehren_anteil_pct", 20)), float(B.GEBUEHREN_ANTEIL_HART_PCT))
+
+
+def mindesteinsatz(fees, limit, stop, grenze_pct):
+    """Volumen, ab dem die Gebuehren hoechstens grenze_pct % des Verlusts am Stop sind.
+    Verlust = Volumen x f + Gebuehren mit f = (Limit - Stop) / Limit."""
+    f = (float(limit) - float(stop)) / float(limit)
+    p = grenze_pct / 100.0
+    if f <= 0 or p <= 0:
+        return None
+    return fees * (1 - p) / (p * f)
+
+
+def termin_sperre(now, cfg, termine):
+    """Laeuft gerade eine Sperre vor/nach einem wichtigen Termin (trader/termine.json)? -> Text oder None.
+    Termine: {"termine": [{"zeit": "2026-12-16 20:00", "name": "Fed-Zinsentscheid"}]}, Zeit in Berliner Zeit."""
+    vor = B.TD(minutes=float(cfg.get("termin_sperre_vor_min", 30)))
+    nach = B.TD(minutes=float(cfg.get("termin_sperre_nach_min", 15)))
+    for t in (termine or {}).get("termine", []):
+        try:
+            z = B.berlin_to_utc(B.DT.strptime(str(t.get("zeit")), "%Y-%m-%d %H:%M"))
+        except (TypeError, ValueError):
+            continue
+        if z - vor <= now <= z + nach:
+            return "%s um %s Uhr: keine neuen Einstiege %d Min. davor bis %d Min. danach" % (
+                t.get("name") or "Termin", B.fmt_berlin(z), vor.seconds // 60, nach.seconds // 60)
+    return None
+
+
 def turbo_check(o, cfg, now, block, warn):
     if not cfg.get("derivate_erlaubt"):
         block.append("Derivate sind aus (derivate_erlaubt in trader/config.json)")
@@ -125,8 +175,12 @@ def turbo_check(o, cfg, now, block, warn):
     elif stop_ab and ko_ab / stop_ab + 1e-9 < faktor:
         block.append("Knock-out nur %sx so weit weg wie der Stop (ko_abstand_faktor %s)"
                      % (B.zahl(ko_ab / stop_ab, 1), B.zahl(faktor, 1)))
-    if float(o["hebel"]) > float(cfg.get("max_hebel", 20)) + 1e-9:
-        block.append("Hebel %s ueber max_hebel %s" % (B.zahl(o["hebel"], 1), B.zahl(cfg.get("max_hebel", 20), 0)))
+    if e and ko_ab / e * 100 + 1e-9 < ko_min_pct(cfg):
+        block.append("Knock-out nur %s %% vom Basiswert entfernt (mindestens %s %%, ko_min_abstand_pct, hart %s %%)"
+                     % (B.zahl(ko_ab / e * 100, 2), B.zahl(ko_min_pct(cfg), 1), B.zahl(B.KO_ABSTAND_HART_PCT, 1)))
+    if float(o["hebel"]) > max_hebel(cfg) + 1e-9:
+        block.append("Hebel %s ueber max_hebel %s (harte Grenze %s, gilt auch auf Wunsch im Chat)"
+                     % (B.zahl(o["hebel"], 1), B.zahl(max_hebel(cfg), 0), B.HEBEL_HART))
     max_min = float(cfg.get("kurs_max_alter_min", 15))
     if B.frischer_kurs({"kurse": {"x": {"zeit_utc": o["produkt_zeit_utc"]}}}, "x", now, max_min) is None:
         block.append("Turbo-Kurs aelter als %d Minuten: neu quotieren (get_security_quote) und scalable-turbo neu rechnen"
@@ -136,7 +190,7 @@ def turbo_check(o, cfg, now, block, warn):
     warn.append("Emittentenrisiko %s" % (o.get("emittent") or "(Emittent unbekannt)"))
 
 
-def check_order(o, cfg, portfolio, stats, now, prices=None):
+def check_order(o, cfg, portfolio, stats, now, prices=None, termine=None):
     block, warn = [], []
     sym = str(o.get("symbol", "")).upper()
     side = o.get("side")
@@ -229,8 +283,30 @@ def check_order(o, cfg, portfolio, stats, now, prices=None):
                             B.eur(loss), B.eur(cfg["max_tagesverlust_eur"])))
         spread_check(o, qty, limit, loss, cfg, prices, now, block, warn)
         share = fees / loss * 100
-        if share > cfg["max_gebuehren_anteil_pct"]:
-            warn.append("Gebuehren %s = %s %% des Verlusts am Stop" % (B.eur(fees), B.zahl(share, 0)))
+        grenze = gebuehren_grenze(cfg)
+        if share > grenze + 1e-9:
+            mind = mindesteinsatz(fees, limit, stop, grenze)
+            block.append("Gebuehren %s = %s %% des Verlusts am Stop (Grenze %s %%)%s"
+                         % (B.eur(fees), B.zahl(share, 0), B.zahl(grenze, 0),
+                            ": bei diesem Stop-Abstand lohnt sich der Trade erst ab etwa %s Einsatz" % B.eur(mind)
+                            if mind else ""))
+    if stats.get("verlusttrades", 0) >= int(cfg.get("max_verlusttrades_pro_tag", 2)):
+        block.append("Tagesstopp: schon %d Verlusttrades heute (max_verlusttrades_pro_tag %d)"
+                     % (stats["verlusttrades"], int(cfg.get("max_verlusttrades_pro_tag", 2))))
+    spaet = cfg.get("einstieg_spaetestens_berlin")
+    if spaet:
+        grenze_utc = B.berlin_to_utc(B.DT.combine(B.berlin_day(now), B.parse_hhmm(spaet)))
+        if now > grenze_utc:
+            block.append("Nach %s Uhr keine neuen Einstiege (einstieg_spaetestens_berlin)" % spaet)
+    sperre = termin_sperre(now, cfg, termine)
+    if sperre:
+        block.append(sperre)
+    if B.modus(cfg) == "live" and portfolio and portfolio.get("cash_eur") is not None:
+        konto = float(portfolio["cash_eur"]) + sum(float(p.get("wert_eur") or float(p.get("stueck") or 0) * float(p.get("einstand_eur") or 0))
+                                                    for p in (portfolio.get("bestand") or {}).values())
+        if konto < float(cfg.get("min_konto_live_eur", 50)) - 0.005:
+            block.append("Konto %s unter min_konto_live_eur %s: die Gebuehren fressen jeden Trade, nur Papiermodus"
+                         % (B.eur(konto), B.eur(cfg.get("min_konto_live_eur", 50))))
     if stats["trades"] >= cfg["max_trades_pro_tag"]:
         block.append("Schon %d Trades heute (max_trades_pro_tag %d)" % (stats["trades"], cfg["max_trades_pro_tag"]))
     if stats["orders"] >= cfg["max_orders_pro_tag"]:
@@ -256,12 +332,12 @@ def check_order(o, cfg, portfolio, stats, now, prices=None):
 
 
 
-def run(orders, cfg, portfolio, state, now, prices=None):
+def run(orders, cfg, portfolio, state, now, prices=None, termine=None):
     day = B.berlin_day(now).isoformat()
     stats = day_stats(state, day)
     out = []
     for o in orders:
-        block, warn = check_order(o, cfg, portfolio, stats, now, prices)
+        block, warn = check_order(o, cfg, portfolio, stats, now, prices, termine)
         v = "BLOCK" if block else "PASS"
         out.append({"symbol": o.get("symbol"), "side": o.get("side"), "stueck": o.get("stueck"),
                     "fingerprint": B.fingerprint(o), "urteil": v, "gruende": block, "warnungen": warn})
@@ -306,7 +382,7 @@ def main(argv=None):
         now = B.parse_now(a.now) if a.no_write else B.tor_uhr(a.now)
         doc = run(orders, cfg, B.read_json(os.path.join(d, "portfolio.json")),
                   B.read_json(os.path.join(d, "state", "broker.json")), now,
-                  B.read_json(os.path.join(d, "prices.json")))
+                  B.read_json(os.path.join(d, "prices.json")), B.read_json(os.path.join(d, "termine.json")))
     except B.BoersenFehler as e:
         print("Fehler: %s" % e, file=sys.stderr)
         return 1

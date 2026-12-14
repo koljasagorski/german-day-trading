@@ -53,13 +53,13 @@ Damit lässt sich dieselbe Idee in Deutschland umsetzen, und zwar richtig:
 | --- | --- | --- |
 | `/scalable-scanner` | Chart-Scanner | Tages-Setups vor 09:00 Uhr, Opening-Range-Breakouts ab Xetra- bzw. NYSE-Eröffnung |
 | `/scalable-news` | News-Monitor | Meldungen je Titel (DE, EU, US) aus Google News, SEC, Ad-hoc-Feed, Yahoo und Scalable, Zahlen-Termine, `--markt` für die allgemeine Lage; markiert Ad-hoc, Zahlen, Prognose, Übernahme, Notenbank |
-| `/scalable-entry` | Einstiegs-Timer | Wartet Kerze für Kerze auf den ersten Schluss über dem Range-Hoch |
+| `/scalable-entry` | Einstiegs-Timer | Wartet Kerze für Kerze auf den ersten Schluss über dem Range-Hoch; altes oder gescheitertes Signal heißt: nicht hinterherkaufen |
 | `/scalable-exit` | Ausstiegsplaner | Stop, Ziel (2R), Glattstellzeit, Umsetzung ohne OCO |
 | `/scalable-zeitmaschine` | Zeitmaschine | 10.000 Simulationen des restlichen Tages + dieselbe Regel an jedem der letzten 60 Tage, Urteil nach Gebühren |
 | `/scalable-budget` | Budget-Manager | Stückzahl in Euro aus Max-Verlust **inklusive Gebühren**, netto am Ziel nach Steuer |
-| `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Duplikate, Cash, Spread |
+| `/scalable-risiko` | Risiko-Manager | PASS oder BLOCK: Handelsplatz offen, Fenster, Stop, Verlust, Tageslimit, Tagesstopp, Termine, Gebührenanteil, Hebel, Duplikate, Cash, Spread |
 | `/scalable-order` | Order-Ausführung | Klartext-Ticket, wörtlich geprüftes **„ja“**, Ablauf über Scalables MCP |
-| `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Prüftakt (Aktie 15, Knock-out 5, eng 2 Min.); Vorlage für Scalables Preisalarme |
+| `/scalable-alarme` | Kursalarme | Stop, Ziel, +1R (Stop nachziehen), Fensterende, Glattstellen; Prüftakt (60 Min., eng 30 Min.); Vorlage für Scalables Preisalarme |
 | `/scalable-steuer` | Steuer-Rechner | Was nach Abgeltungsteuer bleibt, Verlusttöpfe, Freibetrag |
 | `/scalable-turbo` | Long/Short mit Hebel | Knock-out-Turbo zum Plan wählen (Call long, Put short), Abstand zur Schwelle, Hebel, Stückzahl inkl. Spread |
 | `/scalable-journal` | Journal | Trefferquote, Erwartung in Euro und R, Gebühren, Drawdown, Live-Check nach den Papierwochen |
@@ -245,6 +245,9 @@ Stand Dezember 2026. Scalable ändert Konditionen gelegentlich (gettex wurde zum
    lass mal“, „ja stop“ oder eine falsche Stückzahl zählen nicht: Neben dem Ja darf nur
    stehen, was zur Order passt. Ein Ja gilt für eine Order, 10 Minuten, nur für den
    PASS, zu dem es gegeben wurde, und nie über den Wechsel von Papier zu live hinweg.
+   Im Modus live zählt es nur, wenn du es **nach** dem gezeigten Ticket geschickt hast
+   (`ticket.py approve --ja-zeit`, Zeitstempel deiner Nachricht). Ein „ja“, das schon
+   unterwegs war, bevor die Übersicht kam, bestätigt nichts, was du gelesen hast.
 3. **Scalables eigene Bestätigung** nach der Vorschau mit Kosten und
    Basisinformationsblatt, plus Claudes „Einmal erlauben“-Karte.
 
@@ -259,7 +262,8 @@ Sperre. Hart sind nur:
   wirklich live handelst.
 - **Die Genehmigungskarte** für `submit_*` und `cancel_order`. Lies sie jedes Mal.
 - **In Claude Code der Hook `scalable-order/order_tor.py`** (als Plugin automatisch über
-  `hooks/hooks.json`). Er blockiert `submit_buy_order` und `submit_sell_order`, solange
+  `hooks/hooks.json`, in Sitzungen in diesem Repo seit 1.6 auch ohne Plugin über
+  `.claude/settings.json`). Er blockiert `submit_buy_order` und `submit_sell_order`, solange
   nicht Modus live, ein frisches PASS und ein frisches Ja für ein Ticket dieser Seite
   vorliegen, und wenn ISIN oder Stückzahl im Aufruf nicht zum Ticket passen. In
   claude.ai und der Desktop-App gibt es keine Hooks.
@@ -288,6 +292,49 @@ Dazu: Papiermodus als Standard, kein Leerverkauf, kein Krypto. Derivate sind aus
 bis du `"derivate_erlaubt": true` setzt, und dann nur Knock-out-Turbos mit Schwelle
 weit hinter dem Stop. Raus geht immer: Ein Verkauf aus dem Bestand wird nie durch
 Tageslimits blockiert.
+
+## Lehren aus dem Live-Tag (Version 1.6)
+
+Am 14. Dezember 2026 liefen vier echte Trades mit rund 32 EUR: Rheinmetall −5,68,
+Mercedes −3,51, Gold short +0,09, Gold long −9,54. Danach waren noch rund 12 EUR übrig.
+Keiner der Trades lief durch `scalable-risiko` oder das Order-Tor: Die Orders gingen
+direkt über Scalables Tools, auf Zuruf im Chat. Der Gold-Long hatte Hebel ~230 bei
+einer Knock-out-Schwelle 0,4 % entfernt; `max_hebel` 20 hätte ihn blockiert. Die
+Prüfungen alle 15 bis 20 Minuten kosteten an Rechenzeit ein Vielfaches des Verlusts.
+Version 1.6 macht daraus Regeln, die nicht mehr nur im Text stehen:
+
+| Regel | Wo | Was passiert |
+| --- | --- | --- |
+| Pflichtweg live | `.claude/settings.json`, `order_tor.py` | Auch in Sitzungen in diesem Repo ohne Plugin geht kein `submit_*` ohne frisches PASS und dein Ja raus. Stop-Orders und Glattstellen laufen über `ticket.py stop` / `flatten`; `cancel_order` bleibt frei |
+| Harte Grenzen | `scalable-risiko` | Hebel höchstens 50 und Knock-out mindestens 1,5 % vom Basiswert, **auch wenn die Config mehr erlaubt** |
+| Gebühren | `scalable-risiko` | Gebühren über 20 % des Verlusts am Stop sind ein BLOCK (vorher Hinweis). Die Meldung nennt den Mindesteinsatz für diesen Stop-Abstand |
+| Kontogrenze | `scalable-risiko` | Live unter 50 EUR (Cash + Bestand): BLOCK, nur noch Papier |
+| Frisches Signal | `scalable-entry` | Ausbruch höchstens 15 Min. alt; liegt der letzte Schluss jenseits der Range-Mitte, heißt es ZURÜCK IN DER RANGE statt Einstieg; zwischen Mitte und Range-Hoch nur mit Limit am Range-Hoch |
+| Späte Einstiege | `scalable-risiko` | nach 21:30 Uhr Berliner Zeit kein Kauf (zusätzlich zum Fenster je Basiswert) |
+| Termine | `scalable-risiko` + `trader/termine.json` | 30 Min. vor bis 15 Min. nach Fed, EZB, US-Daten oder Zahlen kein Einstieg |
+| Tagesstopp | `scalable-risiko` | nach 2 Verlusttrades ist der Tag vorbei |
+| Ja nach dem Ticket | `ticket.py approve --ja-zeit` | Ein Ja, das vor oder mit dem Ticket kam, gibt nichts frei |
+| Billiger überwachen | `scalable-alarme` | Takt 60 / 60 / 30 Min. statt 15 / 5 / 2; den Schutz liefern Stop-Order und Preisalarm bei Scalable |
+
+**Ehrlich gerechnet:** An der EIX kostet jede Order 0,99 EUR, hin und zurück also
+1,98 EUR. Bei einem Turbo mit Stop 30 % unter dem Kaufkurs bleiben die Gebühren erst ab
+etwa **26 EUR Einsatz** unter 20 % des Verlusts am Stop. Mit 12 EUR schlägt kein Setup
+die Gebühren. Ab 250 EUR Ordervolumen kosten Partner-Derivate im PRIME+ nichts.
+
+Termine trägst du (oder Claude aus `/scalable-news --markt`) so ein:
+
+```json
+{"termine": [{"zeit": "2026-12-16 20:00", "name": "Fed-Zinsentscheid"}]}
+```
+
+| Schlüssel | Standard | Bedeutung |
+| --- | --- | --- |
+| `ko_min_abstand_pct` | 1,5 | Knock-out mindestens so viel % vom Basiswert entfernt (hart 1,5) |
+| `max_verlusttrades_pro_tag` | 2 | Tagesstopp nach so vielen Verlusttrades |
+| `min_konto_live_eur` | 50 | darunter kein Live-Kauf |
+| `einstieg_spaetestens_berlin` | 21:30 | danach kein Kauf |
+| `termin_sperre_vor_min` / `termin_sperre_nach_min` | 30 / 15 | Sperre um Termine aus `trader/termine.json` |
+| `signal_max_alter_min` | 15 | so alt darf ein ORB-Signal beim Einstieg höchstens sein |
 
 ## Long und Short mit Turbos
 
@@ -320,19 +367,25 @@ erst die erste Vorschau, und eine Vorschau platziert nichts.
 | `handelsplatz_derivate` | gettex | wo Turbos gehandelt werden |
 | `derivate_partner` | ["HSBC"] | PRIME-Partner: 0,99 EUR, im PRIME+ ab 250 EUR 0 |
 | `ko_abstand_faktor` | 2.0 | Knock-out mindestens so viel mal weiter weg als der Stop |
-| `max_hebel` | 20 | höchster Hebel |
+| `max_hebel` | 20 | höchster Hebel (hart 50, auch wenn mehr eingetragen ist) |
+| `ko_min_abstand_pct` | 1,5 | Knock-out mindestens so viel % vom Basiswert entfernt |
 
-### Offene Knock-outs öfter prüfen
+### Offene Positionen prüfen
 
-Ein Turbo mit Hebel 15 bewegt sich 15-mal so stark wie der Basiswert. Alle 15 Minuten
-zu schauen reicht dafür nicht. `alarme.py takt` sagt nach jeder Prüfung, wann die
-nächste fällig ist:
+Den Schutz liefern die **Stop-Order und der Preisalarm bei Scalable**: Sie greifen
+auch, wenn gerade niemand schaut. Nachschauen kostet dagegen jedes Mal Rechenzeit, am
+14.12.2026 mehr als der ganze Handelsverlust. Seit 1.6 prüft Claude darum höchstens
+stündlich und nur dann alle 30 Minuten, wenn es eng wird. `alarme.py takt` sagt nach
+jeder Prüfung, wann die nächste fällig ist:
 
 | Stufe | Takt | Wann |
 | --- | --- | --- |
-| aktie | 15 Min. | offene Aktie, alles ruhig (`pruefen_aktie_min`) |
-| turbo | 5 Min. | jeder offene Knock-out (`pruefen_turbo_min`); Aktien unter 0,5R bis zum Stop, kurz vor +1R oder 30 Min. vor dem Glattstellen |
-| kritisch | 2 Min. | Knock-out näher als 1,5 % (`ko_kritisch_pct`), weniger als 0,25R bis zum Stop (ab Hebel 15: 0,5R), 15 Min. vor dem Glattstellen (`pruefen_kritisch_min`) |
+| aktie | 60 Min. | offene Aktie, alles ruhig (`pruefen_aktie_min`) |
+| turbo | 60 Min. | jeder offene Knock-out (`pruefen_turbo_min`); Aktien unter 0,5R bis zum Stop, kurz vor +1R oder 30 Min. vor dem Glattstellen |
+| kritisch | 30 Min. | Knock-out näher als 1,5 % (`ko_kritisch_pct`), weniger als 0,25R bis zum Stop (ab Hebel 15: 0,5R), 15 Min. vor dem Glattstellen (`pruefen_kritisch_min`) |
+
+Wer enger prüfen will, stellt die drei Werte in `trader/config.json` herunter (bis 1.5:
+15 / 5 / 2) und zahlt entsprechend mehr.
 
 Jede Prüfung: `get_security_quote` für den Basiswert holen, in `trader/prices.json`
 schreiben, `alarme.py check` und `alarme.py takt` laufen lassen. `takt` meldet mit
@@ -346,17 +399,16 @@ prüft Claude den Status selbst mit `get_trade_request_status`, statt nachzufrag
 
 **Was das kostet:** Jede Prüfung ist ein Claude-Durchlauf mit ein bis zwei
 Kursabfragen und zwei Skriptaufrufen. Über einen Handelstag (09:15 bis 17:15 Uhr) sind
-das 32 Prüfungen im 15-Minuten-Takt, 96 im 5-Minuten-Takt und 240, wenn es den ganzen
-Tag kritisch bliebe. Die Kosten steigen im selben Verhältnis: 5 Minuten kosten etwa das
-Dreifache von 15. Der 2-Minuten-Takt gilt nur, solange es eng ist. Gratis dazu: die
+das 8 Prüfungen im 60-Minuten-Takt und 16, wenn es den ganzen Tag eng bliebe; im alten
+5-Minuten-Takt waren es 96. Die Kosten steigen im selben Verhältnis. Gratis dazu: die
 Preisalarme in Scalable (`alarme.py scalable`, dann `create_price_alert`), die auf dem
 Handy klingeln, auch wenn gerade keine Prüfung läuft.
 
 | Schlüssel | Standard | Bedeutung |
 | --- | --- | --- |
-| `pruefen_aktie_min` | 15 | Takt für offene Aktien |
-| `pruefen_turbo_min` | 5 | Takt für offene Knock-outs |
-| `pruefen_kritisch_min` | 2 | Takt, wenn Stop, Knock-out oder Glattstellzeit nah sind |
+| `pruefen_aktie_min` | 60 | Takt für offene Aktien |
+| `pruefen_turbo_min` | 60 | Takt für offene Knock-outs |
+| `pruefen_kritisch_min` | 30 | Takt, wenn Stop, Knock-out oder Glattstellzeit nah sind |
 | `ko_kritisch_pct` | 1,5 | ab diesem Abstand zur Knock-out-Schwelle (in % des Basiswerts) kritisch |
 
 ## Die Werkzeuge
@@ -457,7 +509,9 @@ scalable-zeitmaschine/ SKILL.md, zeitmaschine.py
 scalable-budget/       SKILL.md, size.py, config.example.json
 scalable-risiko/       SKILL.md, check.py
 scalable-order/        SKILL.md, ticket.py, order_tor.py (Hook vor submit_*)
-hooks/                 hooks.json: bindet order_tor.py in Claude Code ein
+hooks/                 hooks.json: bindet order_tor.py in Claude Code ein (Plugin)
+.claude/settings.json  derselbe Hook für Sitzungen direkt in diesem Repo
+CLAUDE.md              Regeln für Claude-Sitzungen, die mit diesem Repo live handeln
 scalable-alarme/       SKILL.md, alarme.py
 scalable-steuer/       SKILL.md, steuer.py
 scalable-turbo/        SKILL.md, turbo.py

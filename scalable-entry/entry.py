@@ -53,8 +53,33 @@ def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir
             out.update(status="abgelaufen", grund="Ausloesung erst um %s Uhr, Fenster endet %s Uhr"
                        % (B.fmt_berlin(info["close_utc"]), B.fmt_berlin(latest)))
             return out
-        out.update(status="ausgeloest", einstieg=round(info["price"], 4),
+        out.update(einstieg=round(info["price"], 4),
                    ausgeloest_um=B.fmt_berlin(info["close_utc"]), ausgeloest_utc=info["close_utc"].isoformat() + "Z")
+        # Version 1.6: nur ein frisches Signal zaehlt (14.12.2026: Rheinmetall war schon zurueck in der Range)
+        done = [b for b in B.complete_bars(bars, now) if b[0] + B.TD(minutes=5) > info["close_utc"]]
+        if done:
+            last = done[-1][4]
+            mitte = (info["high"] + info["low"]) / 2.0
+            # Unter der Range-Mitte (dort liegt der Stop aus scalable-exit) ist der Ausbruch gescheitert
+            zurueck = last >= mitte if short else last <= mitte
+            if not zurueck and (last > info["low"] if short else last < info["high"]):
+                out["hinweis"] = ("Kurs %s ist wieder in der Range: nur mit Limit %s einsteigen, nicht hinterherkaufen"
+                                  % (B.zahl(last), B.zahl(info["low"] if short else info["high"])))
+            if zurueck:
+                out.update(status="zurueck_in_range", letzter_schluss=round(last, 4),
+                           grund="Ausbruch um %s Uhr ist gescheitert: letzter Schluss %s jenseits der Range-Mitte %s. Kein Einstieg, "
+                                 "auf einen neuen Schluss %s warten" % (
+                                     B.fmt_berlin(info["close_utc"]), B.zahl(last), B.zahl(mitte),
+                                     "unter dem Range-Tief" if short else "ueber dem Range-Hoch"))
+                return out
+        max_alter = float(cfg.get("signal_max_alter_min", 15))
+        alter = (now - info["close_utc"]).total_seconds() / 60.0
+        if alter > max_alter + 1e-9:
+            out.update(status="veraltet",
+                       grund="Signal von %s Uhr ist %d Min. alt (signal_max_alter_min %d): nicht mehr hinterherkaufen"
+                             % (B.fmt_berlin(info["close_utc"]), alter, max_alter))
+            return out
+        out.update(status="ausgeloest")
         return out
     if now > latest:
         out.update(status="abgelaufen", grund="Einstiegsfenster endete %s Uhr ohne Ausloesung" % B.fmt_berlin(latest))
@@ -68,7 +93,7 @@ def check(symbol, now, cfg, offline=None, or_minutes=15, getter=None, trader_dir
 
 def say(r):
     st = r["status"]
-    head = {"ausgeloest": "AUSGELOEST", "warten": "WARTEN", "abgelaufen": "ABGELAUFEN",
+    head = {"ausgeloest": "AUSGELOEST", "warten": "WARTEN", "abgelaufen": "ABGELAUFEN", "veraltet": "VERALTET", "zurueck_in_range": "ZURUECK IN DER RANGE",
             "geschlossen": "GESCHLOSSEN"}[st]
     line = "%s %s" % (head, r["symbol"])
     if "range_hoch" in r:
@@ -78,6 +103,8 @@ def say(r):
             B.zahl(r["einstieg"]), r["ausgeloest_um"],
             "unter dem Range-Tief" if r.get("richtung") == "short" else "ueber dem Range-Hoch", B.zahl(r["einstieg"]),
             " (short: nur ueber einen Put-Turbo, scalable-turbo)" if r.get("richtung") == "short" else "")
+        if r.get("hinweis"):
+            line += " Achtung: " + r["hinweis"] + "."
     elif r.get("grund"):
         line += ". " + r["grund"] + "."
     return line

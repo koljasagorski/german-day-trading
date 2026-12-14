@@ -4,7 +4,7 @@ description: >-
   Long und Short mit Knock-out-Turbos bei Scalable Capital. Waehlt zum Plan aus
   scalable-exit den passenden Turbo (Call fuer long, Put fuer short) aus den
   Kandidaten von Scalables search_derivatives und get_security_quote: Knock-out
-  mindestens 2x so weit weg wie der Stop, Hebel hoechstens 20, frischer Kurs,
+  mindestens 2x so weit weg wie der Stop und 1,5 % vom Basiswert, Hebel hoechstens 20 (hart 50), frischer Kurs,
   kleinster Spread. Rechnet Kurs am Stop und am Ziel ueber das
   Bezugsverhaeltnis, die Stueckzahl aus dem Max-Verlust inkl. Spread und
   Gebuehren (Partner-Emittent 0,99 EUR, PRIME+ ab 250 EUR 0) und schreibt das

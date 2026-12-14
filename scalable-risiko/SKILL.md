@@ -71,7 +71,18 @@ nicht aelter als `kurs_max_alter_min`), rechnet die Pruefung: Spread in Prozent 
 Volumen. Ueber `max_spread_anteil_pct` des Verlusts am Stop: BLOCK. Ab der Haelfte:
 Hinweis. Fehlt der Kurs im Modus live: Hinweis "Spread ungeprueft".
 
-Hinweis (kein BLOCK): Gebuehrenanteil ueber `max_gebuehren_anteil_pct`; Volumen
+Seit 1.6 zusaetzlich BLOCK: Gebuehren ueber `max_gebuehren_anteil_pct` (20, hart 20) des
+Verlusts am Stop, mit Mindesteinsatz fuer diesen Stop-Abstand in der Meldung; Tagesstopp
+nach `max_verlusttrades_pro_tag` (2) Verlusttrades; Kauf nach `einstieg_spaetestens_berlin`
+(21:30); 30 Min. vor bis 15 Min. nach einem Termin aus `trader/termine.json`
+(`{"termine": [{"zeit": "2026-12-16 20:00", "name": "Fed"}]}`, Berliner Zeit; Fed, EZB,
+US-Daten und Zahlen aus `/scalable-news --markt` dort eintragen); im Modus live ein Konto
+(Cash + Bestand) unter `min_konto_live_eur` (50).
+
+Ein BLOCK gilt auch, wenn der Nutzer im Chat "volles Risiko" oder mehr Hebel verlangt.
+Nicht umgehen, nicht direkt ueber den Connector kaufen: sagen, was blockiert.
+
+Hinweis (kein BLOCK): Volumen
 unter `min_order_eur`; US-Preise aus Umrechnung; ausserhalb der Referenz-Session
 (breite Spreads an gettex/EIX); Papiermodus.
 
@@ -89,7 +100,8 @@ Einstiegsfenster und Gebuehren werden beim Verkauf hoechstens Hinweise.
 Tickets aus scalable-turbo (`"instrument": "turbo"`) pruefen Uhr, Fenster und
 Waehrung am **Basiswert**. Zusaetzlich BLOCK bei: `derivate_erlaubt` nicht true; Call
 fuer short oder Put fuer long; Knock-out nicht hinter dem Stop oder naeher als
-`ko_abstand_faktor` (2) x Stop-Abstand; Hebel ueber `max_hebel` (20); Produktkurs
+`ko_abstand_faktor` (2) x Stop-Abstand; Knock-out naeher als `ko_min_abstand_pct` (1,5, hart
+1,5) % am Basiswert; Hebel ueber `max_hebel` (20, hart 50); Produktkurs
 aelter als `kurs_max_alter_min`. Jedes Turbo-Ticket bekommt die Hinweise
 Knock-out/Totalverlust (Glattstellen ist Pflicht) und Emittentenrisiko. Eine ISIN
 ohne Turbo-Angaben wird blockiert.

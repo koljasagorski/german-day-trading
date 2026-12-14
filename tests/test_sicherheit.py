@@ -28,7 +28,16 @@ KURS = {"kurse": {"SAP.DE": {"kurs": 100.9, "geld": 100.85, "brief": 100.95, "wa
                              "zeit_utc": "2026-12-07T08:39:00Z"}}}
 
 
-def run(mod, argv):
+def run(mod, argv, auto_ja_zeit=True):
+    # Seit 1.6 zaehlt ein Ja im Modus live nur nach dem gezeigten Ticket: die Tests zeigen es vorher
+    # und schicken das Ja 5 Sekunden spaeter (ausser auto_ja_zeit=False)
+    if auto_ja_zeit and mod is ticket and argv and argv[0] == "approve" and "--ja-zeit" not in argv:
+        rest = [x for i, x in enumerate(argv) if i > 0 and x not in ("--index",) and argv[i - 1] not in ("--index", "--reply")
+                and x != "--reply"]
+        run(ticket, ["show"] + rest, False)
+        now = argv[argv.index("--now") + 1] if "--now" in argv else None
+        t = (B.parse_now(now) if now else B.now_utc()) + B.TD(seconds=5)
+        argv = argv + ["--ja-zeit", t.strftime("%Y-%m-%dT%H:%M:%SZ")]
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         code = mod.main(argv)
@@ -333,6 +342,14 @@ class Hook(Tmp):
         self.assertFalse(re.search(h["matcher"], "mcp__scalable__preview_buy_order"))
         self.assertIn("order_tor.py", h["hooks"][0]["command"])
 
+    def test_projekt_settings_binden_das_tor_ein(self):
+        # Version 1.6: auch Sitzungen in diesem Repo (ohne installiertes Plugin) laufen durch das Tor
+        with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as fh:
+            h = json.load(fh)["hooks"]["PreToolUse"][0]
+        with open(os.path.join(ROOT, "hooks", "hooks.json"), encoding="utf-8") as fh:
+            self.assertEqual(h["matcher"], json.load(fh)["hooks"]["PreToolUse"][0]["matcher"])
+        self.assertIn("$CLAUDE_PROJECT_DIR/scalable-order/order_tor.py", h["hooks"][0]["command"])
+
 
 class Symbole(unittest.TestCase):
     def test_nur_erlaubte_zeichen(self):
@@ -347,3 +364,47 @@ class Symbole(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JaNachDemTicket(unittest.TestCase):
+    """Version 1.6: ein Ja, das vor der Order-Uebersicht geschrieben wurde, gibt nichts frei (14.12.2026)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.t = os.path.join(self.tmp, "trader")
+        self.T = ["--trader-dir", self.t]
+        os.makedirs(os.path.join(self.t, "state"))
+        B.write_json(os.path.join(self.t, "orders.json"), {"orders": [BUY]})
+        B.write_json(os.path.join(self.t, "prices.json"), KURS)
+        B.write_json(os.path.join(self.t, "config.json"), {"modus": "live"})
+        self.assertEqual(run(ticket, ["live", "--reply", "ja, live handeln", "--now", NOW] + self.T)[0], 0)
+        self.assertEqual(run(risk, ["--now", NOW] + self.T)[0], 0)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def approve(self, *extra):
+        return run(ticket, ["approve", "--index", "1", "--reply", "ja", "--now", NOW] + list(extra) + self.T, False)
+
+    def test_live_ohne_ja_zeit_kein_ja(self):
+        run(ticket, ["show", "--now", NOW] + self.T)
+        code, out = self.approve()
+        self.assertEqual(code, 1)
+        self.assertIn("--ja-zeit", out)
+
+    def test_ja_vor_dem_ticket_zaehlt_nicht(self):
+        run(ticket, ["show", "--now", NOW] + self.T)
+        code, out = self.approve("--ja-zeit", "2026-12-07T08:39:57Z")  # 3 Sekunden vor dem Ticket
+        self.assertEqual(code, 1)
+        self.assertIn("vor oder mit dem Ticket", out)
+
+    def test_ja_ohne_gezeigtes_ticket_zaehlt_nicht(self):
+        code, out = self.approve("--ja-zeit", "2026-12-07T08:40:05Z")
+        self.assertEqual(code, 1)
+        self.assertIn("noch nicht gezeigt", out)
+
+    def test_ja_nach_dem_ticket_gibt_frei(self):
+        run(ticket, ["show", "--now", NOW] + self.T)
+        code, out = self.approve("--ja-zeit", "2026-12-07T08:40:04Z")
+        self.assertEqual(code, 0, out)
+        self.assertIn("FREIGEGEBEN", out)

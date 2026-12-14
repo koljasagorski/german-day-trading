@@ -27,7 +27,18 @@ python3 "${CLAUDE_SKILL_DIR}/entry.py" check SAP.DE --richtung short   # Schluss
 python3 "${CLAUDE_SKILL_DIR}/entry.py" check SAP.DE --now "2026-12-07 09:40" --offline DATEI
 ```
 
-Exit-Code: 0 ausgeloest, 2 warten, 1 abgelaufen oder Fehler.
+Exit-Code: 0 ausgeloest, 2 warten, 1 abgelaufen, veraltet, zurueck in der Range oder Fehler.
+
+Seit 1.6 zaehlt nur ein frisches Signal (Rheinmetall am 14.12.2026 wurde gekauft, als der
+Ausbruch schon zurueck in der Range war):
+
+- **veraltet**: Die ausloesende Kerze schloss vor mehr als `signal_max_alter_min` (15)
+  Minuten. Nicht hinterherkaufen.
+- **zurueck_in_range**: Der letzte Schluss liegt wieder jenseits der Range-Mitte (dort
+  liegt der Stop aus scalable-exit). Der Ausbruch ist gescheitert; auf einen neuen
+  Schluss ueber dem Range-Hoch warten.
+- **ausgeloest mit Hinweis**: Der Kurs ist zwischen Range-Mitte und Range-Hoch
+  zurueckgelaufen. Nur mit Limit am Range-Hoch einsteigen.
 
 ## Die Regel
 

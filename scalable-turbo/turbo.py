@@ -23,7 +23,7 @@ sonst wie Aktien am Handelsplatz (handelsplatz_derivate, Standard gettex).
 
 Ein Kandidat faellt durch, wenn: falscher Typ (Call fuer long, Put fuer short), die
 Knock-out-Schwelle nicht hinter dem Stop liegt oder naeher als ko_abstand_faktor (2) x
-Stop-Abstand, Hebel ueber max_hebel (20), Kurs aelter als kurs_max_alter_min, kein
+Stop-Abstand oder 1,5 % am Basiswert, Hebel ueber max_hebel (20, hart 50), Kurs aelter als kurs_max_alter_min, kein
 gueltiger Geld/Brief-Kurs oder der Kurs am Stop nicht ueber 0 liegt.
 
 Kandidaten holt Claude ueber Scalables MCP: search_derivatives (ISIN des Basiswerts),
@@ -98,8 +98,12 @@ def bewerten(k, plan, cfg, now):
     move_ziel = abs(t - e) * ratio / fx
     innen = max(0.0, (e - bp) if r == "long" else (bp - e)) * ratio / fx
     hebel = (e * ratio / fx) / brief if brief > 0 else 0
-    if hebel > float(cfg.get("max_hebel", 20)) + 1e-9:
-        gr.append("Hebel %s ueber max_hebel %s" % (B.zahl(hebel, 1), B.zahl(cfg.get("max_hebel", 20), 0)))
+    max_h = min(float(cfg.get("max_hebel", 20)), float(B.HEBEL_HART))
+    if hebel > max_h + 1e-9:
+        gr.append("Hebel %s ueber max_hebel %s (hart %s)" % (B.zahl(hebel, 1), B.zahl(max_h, 0), B.HEBEL_HART))
+    ko_min = max(float(cfg.get("ko_min_abstand_pct", B.KO_ABSTAND_HART_PCT)), B.KO_ABSTAND_HART_PCT)
+    if e and ko_ab / e * 100 + 1e-9 < ko_min:
+        gr.append("Knock-out nur %s %% vom Basiswert entfernt (mindestens %s %%)" % (B.zahl(ko_ab / e * 100, 2), B.zahl(ko_min, 1)))
     lp = cfg.get("limit_puffer_pct", 0.2)
     limit = kurs_rund(brief * (1 + lp / 100.0), up=True) if brief > 0 else 0
     stop_k = kurs_rund(geld - move_stop) if geld > 0 else 0

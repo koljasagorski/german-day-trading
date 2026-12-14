@@ -174,7 +174,7 @@ class Ablauf(unittest.TestCase):
 
     def test_cash_wird_ueber_mehrere_orders_reserviert(self):
         o = {"symbol": "SAP.DE", "side": "buy", "stueck": 10, "ordertyp": "limit", "limit_eur": 300.0,
-             "stop_eur": 299.0, "ziel_eur": 303.0, "handelsplatz": "xetra"}
+             "stop_eur": 296.0, "ziel_eur": 310.0, "handelsplatz": "xetra"}
         cfg = dict(B.load_config(), max_trades_pro_tag=5, max_position_pct=100)
         doc = risk.run([o, dict(o, symbol="SIE.DE")], cfg, None, {}, B.parse_now(NOW))
         self.assertEqual([v["urteil"] for v in doc["urteile"]], ["PASS", "BLOCK"])

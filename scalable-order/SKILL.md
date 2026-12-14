@@ -45,6 +45,7 @@ Code der Hook `order_tor.py` (siehe unten). Darum: Im Papiermodus bleibt Scalabl
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" show                                # Tickets, BEREIT oder nicht
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" approve --index 1 --reply "ja"       # Antwort woertlich pruefen + protokollieren
+python3 "${CLAUDE_SKILL_DIR}/ticket.py" approve --index 1 --reply "ja" --ja-zeit 2026-12-14T09:41:07Z  # live: Pflicht
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" papier --index 1 --kurs 100.85       # Papiermodus: simuliert ausfuehren
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" result --index 1 --status ausgefuehrt --order-id ID --stueck 36 --kurs 100.85
 python3 "${CLAUDE_SKILL_DIR}/ticket.py" stop --symbol SAP.DE                 # Folge-Ticket: Stop-Loss-Verkauf
@@ -92,7 +93,24 @@ den Scalable-Connector, und nur im Modus `"live"`.
 - Im Modus live braucht das Ticket eine ISIN. `show` zeigt ISIN und Name; der Nutzer
   sagt Ja zu genau diesem Wertpapier.
 
+- **Das Ja muss nach dem Ticket kommen.** `show` protokolliert, wann das Ticket gezeigt
+  wurde. Im Modus live braucht `approve` den Zeitstempel der Ja-Nachricht des Nutzers
+  (`--ja-zeit`, UTC, ISO), aus dem Chat-Verlauf (etwa `created_at` der Nachricht), nie
+  geschaetzt. Kam das Ja vor oder mit dem Ticket, gilt es nicht: Ticket lesen lassen und
+  neu fragen. Am 14.12.2026 kam das "ja" dreimal 2 bis 4 Sekunden vor der Uebersicht.
+  Dasselbe gilt fuer Scalables Vorschau: ein Ja zaehlt erst nach der gezeigten Vorschau.
+
 Immer `approve` mit der woertlichen Antwort aufrufen, nie selbst entscheiden.
+
+## Keine Abkuerzung auf Zuruf
+
+Auch wenn der Nutzer im Chat "kauf einfach", "volles Risiko" oder "Hebel 200" schreibt:
+Ein Kauf geht nur ueber scalable-budget/-turbo, scalable-risiko (PASS), `ticket.py show`
+und ein Ja nach dem Ticket. Ein BLOCK ist das Ergebnis, kein Vorschlag zum Umgehen. Die
+harten Grenzen (Hebel 50, Knock-out 1,5 %, Gebuehren 20 % des Verlusts am Stop) gelten
+auch, wenn die Config mehr erlaubt. In Sitzungen in diesem Repo erzwingt das der Hook
+aus `.claude/settings.json`. Raus geht immer: `ticket.py stop` / `flatten` fuer
+Verkaeufe, `cancel_order` ohne Ticket.
 
 ## Ablauf bei Scalable (Modus "live")
 
